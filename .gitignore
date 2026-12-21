@@ -1,0 +1,42 @@
+# 构建产物 / 二进制
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+eda-forge
+edaforge
+
+# 本地配置与密钥（脱敏红线：真实值绝不入库，只放 *.example）
+/config.*.json
+!/config.example.json
+/.env
+/.env.*
+*.key
+*.pem
+secrets*.json
+
+# 数据库 / 真实数据
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+/data/*.sql
+
+# 日志 / 临时
+/logs/
+*.log
+/tmp/
+/tmp-*/
+
+# 编辑器 / 系统
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+
+# Go
+/vendor/
+*.test
+*.out
