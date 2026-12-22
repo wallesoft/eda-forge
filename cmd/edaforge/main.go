@@ -1,7 +1,8 @@
 // Command edaforge 是 eda-forge 的自跑 CLI 入口（无模型也能跑，便于评审复现）。
 //
-// 当前进度（M1 片1-2）：doctor 定位/自检、sessions 列会话、invoke 在会话内执行 eda.* JS。
-// 后续按里程碑移植 snapshot / summarize（读侧）→ ensureOpen → 写侧 → 库存参照。
+// 当前进度（M1 片1-4）：doctor 定位/自检、sessions 列会话、invoke 执行 eda.* JS、
+// snapshot 读工程结构、summarize 读网表摘要。
+// 后续按里程碑移植 ensureOpen → 写侧 → 库存参照。
 package main
 
 import (
@@ -32,11 +33,11 @@ func usage() {
              edaforge invoke [--session ID | --latest] [--timeout ms] [--args JSON] <code>
              code 也可从标准输入管道传入
   snapshot   读取会话工程结构 + 原理图/图页清单（--session ID | --latest，-json）
+  summarize  读取网表并在进程内裁剪为预算内整板摘要（--session ID | --latest，-json）
   version    打印版本
 
 路线图（后续里程碑）:
-  snapshot   读取当前工程结构与原理图/图页清单
-  summarize  读取网表并在进程内裁剪为预算内摘要
+  ensureOpen 打开/就绪仪式（M2）
   reserve    抽取 BOM 并落成库存预约
 
 详见 README.md 与 CHANGELOG.md。话题 #嘉立创EDA AI生态热身赛`)
@@ -64,6 +65,8 @@ func main() {
 		os.Exit(runInvoke(os.Args[2:]))
 	case "snapshot":
 		os.Exit(runSnapshot(os.Args[2:]))
+	case "summarize":
+		os.Exit(runSummarize(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "尚未实现: %q（见 CHANGELOG 路线图）\n", os.Args[1])
 		usage()
@@ -267,6 +270,70 @@ func runSnapshot(args []string) int {
 			names = append(names, orDash(p.Name))
 		}
 		fmt.Printf("  - %s%s  [%s]\n", orDash(sch.Name), boardSuffix(sch.Board), strings.Join(names, ", "))
+	}
+	return 0
+}
+
+// runSummarize 读取指定会话当前激活原理图的整板网表摘要（读侧理解入口）。
+func runSummarize(args []string) int {
+	fs := flag.NewFlagSet("summarize", flag.ContinueOnError)
+	sess := fs.String("session", "", "目标会话 ID（缺省配合 --latest 自动选取）")
+	latest := fs.Bool("latest", true, "自动选 GUI 会话（默认开）")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出摘要")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+	sid := strings.TrimSpace(*sess)
+	if sid == "" && *latest {
+		ss, serr := client.Sessions(ctx)
+		if serr != nil {
+			fmt.Fprintln(os.Stderr, "会话枚举失败:", serr)
+			return 1
+		}
+		sid = pickUserSession(ss)
+	}
+	if sid == "" {
+		fmt.Fprintln(os.Stderr, "需要 --session <id> 或有可复用的 GUI 会话（先跑 sessions 查看）")
+		return 2
+	}
+
+	sum, err := client.Summarize(ctx, sid)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "summarize 失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(sum)
+		return 0
+	}
+	fmt.Println("会话    :", sid)
+	fmt.Printf("器件    : %d 个", sum.CompCount)
+	if sum.CompsTruncated {
+		fmt.Print("（样本已截断）")
+	}
+	fmt.Println()
+	fmt.Printf("网络    : %d 个（样本 %d）", sum.NetCount, sum.NetsSampled)
+	if sum.Truncated {
+		fmt.Print("  [预算收敛]")
+	}
+	fmt.Println()
+	if sum.PinnedCompsZero > 0 {
+		fmt.Printf("提示    : %d 个器件无引脚连接（可能悬空/未布）\n", sum.PinnedCompsZero)
+	}
+	fmt.Println("器件样本:")
+	for _, cp := range sum.Comps {
+		fmt.Printf("  %-6s %-14s [%s] %d pin\n", orDash(cp.Designator), orDash(cp.Name), orDash(cp.Footprint), cp.Pins)
+	}
+	fmt.Println("网络样本:")
+	for _, n := range sum.NetList() {
+		fmt.Printf("  %-14s %s\n", n, strings.Join(sum.NetsSample[n], " "))
 	}
 	return 0
 }

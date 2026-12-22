@@ -13,7 +13,9 @@
 - `internal/edacli` invoke 护栏（M1 片2）：`Invoke`/`InvokeWithTimeout`/`InvokeInto`/`InvokeIntoWithTimeout`/`InvokeWithArgs` 全形态——空 sessionID/空代码预校、超时三闸收敛（默认 30s、上限 30min、进程外闸 = 内层 + 5s slack）、`--args` 必须是 JSON 对象、代码超 16KB 自动落 `--code-file` 临时文件用完即删；新增 `Sessions` 解析编辑器会话（含用户 GUI 窗口）。
 - `internal/edacli` project.snapshot（M1 片3）：`Snapshot` 单次 invoke 读齐 `readyState` + 工程信息（原始 JSON 保留）+ 原理图/图页清单（`dmt_Schematic.getAllSchematicsInfo` 实测形状 name/parentBoardName/page[].{uuid,name}）；`PageCount` 汇总；ensureOpen 前作用在已加载会话，非 ready 时以 `readyState` 提示而非误判空清单。
 - `cmd/edaforge snapshot`：`--session ID`/`--latest`（默认开）自动选 GUI 会话、`-json`；打印就绪态/工程名/原理图与图页清单。
-- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退、invoke 入参形状/超时收敛/`--args` 校验/大小代码通道切换与临时文件清理/`InvokeInto` 反序列化/`Sessions` 解析、snapshot 解析/空 session 护栏/空工程/`EXECUTION_ERROR` 可读回传。
+- `internal/edacli` sch.summarize（M1 片4）：`Summarize` 单次 invoke 读当前激活图页网表，裁剪在 JS 侧进程内完成（器件表 + net→pins 聚合，各自截样：器件 ≤150、网络 ≤50、每网络 pin ≤40），大原文不跨进程回传；`Summary` 结构字段 + `EnforceBudget` Go 侧防御性二次收敛（预算上限且置 `Truncated`，网络样本按键升序截断保证可复现）+ `NetList`；图页未激活时依赖 invoke 护栏将 `DOCUMENT_NOT_ACTIVE` 可读化上抛（完整激活仪式于 M2 补齐）。
+- `cmd/edaforge summarize`：`--session ID`/`--latest`（默认开）自动选 GUI 会话、`-json`；打印器件/网络计数与样本清单（悬空器件提示）。
+- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退、invoke 入参形状/超时收敛/`--args` 校验/大小代码通道切换与临时文件清理/`InvokeInto` 反序列化/`Sessions` 解析、snapshot 解析/空 session 护栏/空工程/`EXECUTION_ERROR` 可读回传、summarize 解析/空 session 护栏/`EXECUTION_ERROR` 可读回传/`EnforceBudget` 器件与网络截断/`NetList` 排序。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
