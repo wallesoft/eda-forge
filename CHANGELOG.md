@@ -9,7 +9,8 @@
 - 立项骨架：仓库结构、README、Apache-2.0 许可、CI（Linux + Windows）占位。
 - `internal/edacli`：官方 CLI 底座第一片——`Locate`（env → 常见安装路径 → PATH 定位，双版并存消歧）、`Detect`（`--help` 版本探针 + 最低版本闸）、`Doctor`（`doctor` 连通自检并入版本探针与人读结论）、统一 JSON 信封解析（兜 `EXECUTION_ERROR` 裸文本与 `ok=false`）；外部进程调用全过 `Runner` 缝，脱离真 EDA 可测。
 - `cmd/edaforge doctor`：接 CLI 入口，支持 `-json` 机器可读输出；退出码 0=已连接 / 1=定位或自检失败 / 2=已定位但未连接（提示先打开编辑器）。
-- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退。
+- `internal/edacli` invoke 护栏（M1 片2）：`Invoke`/`InvokeWithTimeout`/`InvokeInto`/`InvokeIntoWithTimeout`/`InvokeWithArgs` 全形态——空 sessionID/空代码预校、超时三闸收敛（默认 30s、上限 30min、进程外闸 = 内层 + 5s slack）、`--args` 必须是 JSON 对象、代码超 16KB 自动落 `--code-file` 临时文件用完即删；新增 `Sessions` 解析编辑器会话（含用户 GUI 窗口）。
+- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退、invoke 入参形状/超时收敛/`--args` 校验/大小代码通道切换与临时文件清理/`InvokeInto` 反序列化/`Sessions` 解析。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。

@@ -2,6 +2,7 @@ package edacli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -244,5 +245,165 @@ func TestLocateEnvInvalidFallsBack(t *testing.T) {
 	// 若本机确实装了 EDA，则回退探测成功，Client 应可用。
 	if c.Path() == "" {
 		t.Error("Locate 返回空路径")
+	}
+}
+
+// argAfter 返回 argv 中 flag 的下一个值（不存在回空）。
+func argAfter(argv []string, flag string) string {
+	for i := 0; i < len(argv)-1; i++ {
+		if argv[i] == flag {
+			return argv[i+1]
+		}
+	}
+	return ""
+}
+
+func hasArg(argv []string, flag string) bool {
+	for _, a := range argv {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuildInvokeArgs(t *testing.T) {
+	argv := buildInvokeArgs("sess-1", 30000)
+	want := []string{"invoke", "--session", "sess-1", "--timeout", "30000"}
+	if strings.Join(argv, " ") != strings.Join(want, " ") {
+		t.Errorf("buildInvokeArgs=%v want %v", argv, want)
+	}
+}
+
+func TestClampInvokeTimeout(t *testing.T) {
+	if got := clampInvokeTimeout(0); got != DefaultInvokeTimeoutMS {
+		t.Errorf("clamp(0)=%d want default %d", got, DefaultInvokeTimeoutMS)
+	}
+	if got := clampInvokeTimeout(-5); got != DefaultInvokeTimeoutMS {
+		t.Errorf("clamp(-5)=%d want default", got)
+	}
+	if got := clampInvokeTimeout(MaxInvokeTimeoutMS + 1); got != MaxInvokeTimeoutMS {
+		t.Errorf("clamp(over)=%d want max %d", got, MaxInvokeTimeoutMS)
+	}
+	if got := clampInvokeTimeout(1234); got != 1234 {
+		t.Errorf("clamp(1234)=%d want 1234", got)
+	}
+}
+
+func TestInvokeRejectsEmptyArgs(t *testing.T) {
+	var got [][]string
+	c := &Client{exe: "x", run: stub(map[string]out{}, &got)}
+	if _, err := c.Invoke(context.Background(), "", "return 1"); err == nil || !strings.Contains(err.Error(), "sessionID") {
+		t.Errorf("空 sessionID 应报错，实得 %v", err)
+	}
+	if _, err := c.Invoke(context.Background(), "s1", "   "); err == nil || !strings.Contains(err.Error(), "代码为空") {
+		t.Errorf("空代码应报错，实得 %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("护栏拦截时不应起进程，实得调用 %v", got)
+	}
+}
+
+func TestInvokeSmallCodeInline(t *testing.T) {
+	var got [][]string
+	c := &Client{exe: "x", run: stub(map[string]out{
+		"invoke": {stdout: `{"ok":true,"value":{"sum":2}}`},
+	}, &got)}
+	v, err := c.Invoke(context.Background(), "sess-9", "return {sum:1+1}")
+	if err != nil {
+		t.Fatalf("Invoke 出错: %v", err)
+	}
+	if !strings.Contains(string(v), `"sum":2`) {
+		t.Errorf("value=%s 应含 sum:2", v)
+	}
+	argv := got[0]
+	if argAfter(argv, "--session") != "sess-9" {
+		t.Errorf("--session=%q", argAfter(argv, "--session"))
+	}
+	if argAfter(argv, "--timeout") != "30000" {
+		t.Errorf("--timeout=%q want 30000", argAfter(argv, "--timeout"))
+	}
+	if argAfter(argv, "--code") != "return {sum:1+1}" {
+		t.Errorf("--code 未内联: %q", argAfter(argv, "--code"))
+	}
+	if hasArg(argv, "--code-file") {
+		t.Error("小代码不应走 --code-file")
+	}
+}
+
+func TestInvokeArgsValidation(t *testing.T) {
+	var got [][]string
+	c := &Client{exe: "x", run: stub(map[string]out{
+		"invoke": {stdout: `{"ok":true,"value":true}`},
+	}, &got)}
+	// 非对象 → 拒
+	if _, err := c.InvokeWithArgs(context.Background(), "s", "return 1", json.RawMessage(`[1,2]`), 0); err == nil || !strings.Contains(err.Error(), "JSON 对象") {
+		t.Errorf("--args 非对象应拒，实得 %v", err)
+	}
+	// 非法 JSON → 拒
+	if _, err := c.InvokeWithArgs(context.Background(), "s", "return 1", json.RawMessage(`{bad`), 0); err == nil || !strings.Contains(err.Error(), "合法 JSON") {
+		t.Errorf("--args 非法 JSON 应拒，实得 %v", err)
+	}
+	// 对象 → 透传
+	if _, err := c.InvokeWithArgs(context.Background(), "s", "return 1", json.RawMessage(`{"ccodes":["C1"]}`), 0); err != nil {
+		t.Fatalf("--args 对象应通过: %v", err)
+	}
+	last := got[len(got)-1]
+	if argAfter(last, "--args") != `{"ccodes":["C1"]}` {
+		t.Errorf("--args 未原样透传: %q", argAfter(last, "--args"))
+	}
+}
+
+// TestInvokeLargeCodeToFile 验证超阈值代码自动走 --code-file，且临时文件用完即删。
+func TestInvokeLargeCodeToFile(t *testing.T) {
+	var got [][]string
+	c := &Client{exe: "x", run: stub(map[string]out{
+		"invoke": {stdout: `{"ok":true,"value":"big"}`},
+	}, &got)}
+	big := strings.Repeat("a", codeInlineMax+1)
+	if _, err := c.Invoke(context.Background(), "s", big); err != nil {
+		t.Fatalf("大代码 Invoke 出错: %v", err)
+	}
+	argv := got[0]
+	if hasArg(argv, "--code") {
+		t.Error("大代码不应走 --code 内联")
+	}
+	path := argAfter(argv, "--code-file")
+	if path == "" {
+		t.Fatal("应走 --code-file，实得无该参数")
+	}
+	if _, err := os.Stat(filepath.FromSlash(path)); !os.IsNotExist(err) {
+		t.Errorf("临时文件应已清理，实存 %v", err)
+	}
+}
+
+func TestInvokeInto(t *testing.T) {
+	var got [][]string
+	c := &Client{exe: "x", run: stub(map[string]out{
+		"invoke": {stdout: `{"ok":true,"value":{"sum":2,"ver":"4.1.105"}}`},
+	}, &got)}
+	var res struct {
+		Sum int    `json:"sum"`
+		Ver string `json:"ver"`
+	}
+	if err := c.InvokeInto(context.Background(), "s", "return {sum:1+1,ver:'x'}", &res); err != nil {
+		t.Fatalf("InvokeInto 出错: %v", err)
+	}
+	if res.Sum != 2 || res.Ver != "4.1.105" {
+		t.Errorf("res=%+v 反序列化不符", res)
+	}
+}
+
+func TestSessionsParse(t *testing.T) {
+	var got [][]string
+	c := &Client{exe: "x", run: stub(map[string]out{
+		"session": {stdout: `{"ok":true,"value":[{"sessionId":"a","status":"alive","origin":"user","headless":false}]}`},
+	}, &got)}
+	ss, err := c.Sessions(context.Background())
+	if err != nil {
+		t.Fatalf("Sessions 出错: %v", err)
+	}
+	if len(ss) != 1 || ss[0].SessionID != "a" || ss[0].Origin != "user" || ss[0].Status != "alive" {
+		t.Errorf("Sessions=%+v 解析不符", ss)
 	}
 }

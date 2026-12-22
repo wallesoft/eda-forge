@@ -279,10 +279,16 @@ type envelope struct {
 	} `json:"error"`
 }
 
-// call 跑一次 CLI 并把 stdout 收成 JSON 信封，返回 value 原始字节。
-// 失败三类路径都回可读错误：进程失败 / EXECUTION_ERROR 裸文本 / 信封 ok=false。
+// call 跑一次 CLI（进程外闸取 CallTimeout）并把 stdout 收成 JSON 信封，返回 value 原始字节。
 func (c *Client) call(ctx context.Context, args ...string) (json.RawMessage, error) {
-	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	return c.callWith(ctx, CallTimeout, args...)
+}
+
+// callWith 是 call 的可调外闸形态：timeout 决定进程级 context 超时。invoke 会让它略大于
+// CLI 内层 --timeout，确保 CLI 先优雅返回错误信封，而非被 exec 强杀成裸失败。
+// 失败三类路径都回可读错误：进程失败 / EXECUTION_ERROR 裸文本 / 信封 ok=false。
+func (c *Client) callWith(ctx context.Context, timeout time.Duration, args ...string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	stdout, stderr, err := c.run(ctx, c.exe, args...)
@@ -311,6 +317,143 @@ func (c *Client) call(ctx context.Context, args ...string) (json.RawMessage, err
 		return nil, fmt.Errorf("CLI %v 返回失败: %.200s", args[0], strings.TrimSpace(string(env.Value)))
 	}
 	return env.Value, nil
+}
+
+// ===== invoke 护栏 =====
+
+// codeInlineMax 是 --code 内联的字节上限。exec 直传 argv 不经 shell，但 Windows
+// CreateProcess 命令行限约 32767 字符，官方 CLI 超限会「进程未起即失败」。留足余量给
+// 其余 argv；超过则自动落临时文件走 --code-file（官方对大/生成代码的正解），用完即删。
+const codeInlineMax = 16 * 1024
+
+// 超时分三闸：CLI 内层 --timeout（默认 30s、上限 30min）先行，进程外闸在其上加一段兜底，
+// 保证 CLI 有机会优雅返回错误信封，而不是被 exec 强杀成裸失败。
+const (
+	DefaultInvokeTimeoutMS = 30000
+	MaxInvokeTimeoutMS     = 30 * 60 * 1000
+	invokeOuterSlack       = 5 * time.Second
+)
+
+// buildInvokeArgs 组 `invoke --session --timeout` 公共前缀（与 code 载体无关，
+// 单测可脱离临时文件断言入参形状）。
+func buildInvokeArgs(sessionID string, timeoutMS int) []string {
+	return []string{"invoke", "--session", sessionID, "--timeout", fmt.Sprint(timeoutMS)}
+}
+
+// clampInvokeTimeout 把用户超时收敛到 (0, MaxInvokeTimeoutMS]，非正回落默认值。
+func clampInvokeTimeout(ms int) int {
+	if ms <= 0 {
+		return DefaultInvokeTimeoutMS
+	}
+	if ms > MaxInvokeTimeoutMS {
+		return MaxInvokeTimeoutMS
+	}
+	return ms
+}
+
+// Invoke 在指定会话执行 JS（EDA API 全集入口），走默认内层超时。
+func (c *Client) Invoke(ctx context.Context, sessionID, code string) (json.RawMessage, error) {
+	return c.InvokeWithArgs(ctx, sessionID, code, nil, DefaultInvokeTimeoutMS)
+}
+
+// InvokeWithTimeout 允许为已知会慢/挂起的调用指定内层 --timeout（毫秒）。
+func (c *Client) InvokeWithTimeout(ctx context.Context, sessionID, code string, timeoutMS int) (json.RawMessage, error) {
+	return c.InvokeWithArgs(ctx, sessionID, code, nil, timeoutMS)
+}
+
+// InvokeInto 执行并把 value 反序列化进 into（默认超时）。
+func (c *Client) InvokeInto(ctx context.Context, sessionID, code string, into any) error {
+	v, err := c.Invoke(ctx, sessionID, code)
+	if err != nil {
+		return err
+	}
+	if into == nil {
+		return nil
+	}
+	return json.Unmarshal(v, into)
+}
+
+// InvokeIntoWithTimeout 是 InvokeInto 的短超时形态：用于已知会挂起的 API
+// （如某就绪探针在图页已激活时永不返回），让降级在秒级发生而非吃满外闸。
+func (c *Client) InvokeIntoWithTimeout(ctx context.Context, sessionID, code string, timeoutMS int, into any) error {
+	v, err := c.InvokeWithTimeout(ctx, sessionID, code, timeoutMS)
+	if err != nil {
+		return err
+	}
+	if into == nil {
+		return nil
+	}
+	return json.Unmarshal(v, into)
+}
+
+// InvokeWithArgs 是完整形态：可选 --args（必须是 JSON 对象，代码内经 __CLI__.args 读取，
+// 把大/不可信数据走结构化通道，免拼进 JS 字面量）。小代码 --code 内联，超阈值自动 --code-file。
+func (c *Client) InvokeWithArgs(ctx context.Context, sessionID, code string, args json.RawMessage, timeoutMS int) (json.RawMessage, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("invoke 需要 sessionID（先用 session list 解析，或经 ensureOpen 打开工程）")
+	}
+	if strings.TrimSpace(code) == "" {
+		return nil, fmt.Errorf("invoke 代码为空")
+	}
+	if len(args) > 0 {
+		var probe any
+		if err := json.Unmarshal(args, &probe); err != nil {
+			return nil, fmt.Errorf("--args 不是合法 JSON: %w", err)
+		}
+		if _, isObj := probe.(map[string]any); !isObj {
+			return nil, fmt.Errorf("--args 必须是 JSON 对象（官方：非对象拒绝），收到 %T", probe)
+		}
+	}
+	tms := clampInvokeTimeout(timeoutMS)
+	argv := buildInvokeArgs(sessionID, tms)
+	if len(args) > 0 {
+		argv = append(argv, "--args", string(args))
+	}
+	outer := time.Duration(tms)*time.Millisecond + invokeOuterSlack
+	if len(code) <= codeInlineMax {
+		argv = append(argv, "--code", code)
+		return c.callWith(ctx, outer, argv...)
+	}
+	// 大代码：落临时文件走 --code-file，用完即删。
+	tmp, err := os.CreateTemp("", "eda-forge-invoke-*.js")
+	if err != nil {
+		return nil, fmt.Errorf("创建 invoke 临时文件失败: %w", err)
+	}
+	path := filepath.ToSlash(tmp.Name())
+	defer os.Remove(tmp.Name())
+	if _, werr := tmp.WriteString(code); werr != nil {
+		tmp.Close()
+		return nil, fmt.Errorf("写 invoke 临时文件失败: %w", werr)
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		return nil, fmt.Errorf("关闭 invoke 临时文件失败: %w", cerr)
+	}
+	argv = append(argv, "--code-file", path)
+	return c.callWith(ctx, outer, argv...)
+}
+
+// ===== 会话 =====
+
+// Session 是一条编辑器会话（含用户 GUI 窗口——「解读当前图」的入口）。
+type Session struct {
+	SessionID string  `json:"sessionId"`
+	Status    string  `json:"status"` // alive / closed
+	Headless  bool    `json:"headless"`
+	Origin    string  `json:"origin"` // user（GUI 窗口）/ cli
+	Path      *string `json:"path"`
+	Title     *string `json:"title"`
+}
+
+// Sessions 列出编辑器全部会话（session list）。invoke 需要一个 sessionId 作靶子，
+// GUI 打开的窗口会出现在这里，是「不额外开工程、直接解读当前图」的入口。
+func (c *Client) Sessions(ctx context.Context) ([]Session, error) {
+	v, err := c.call(ctx, "session", "list")
+	if err != nil {
+		return nil, err
+	}
+	var out []Session
+	err = json.Unmarshal(v, &out)
+	return out, err
 }
 
 // ===== 小工具 =====
