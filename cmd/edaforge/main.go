@@ -1,7 +1,7 @@
 // Command edaforge 是 eda-forge 的自跑 CLI 入口（无模型也能跑，便于评审复现）。
 //
-// 当前进度（M1 片1）：已接 doctor —— 定位嘉立创EDA 官方 CLI、探测版本、自检连通性。
-// 后续按里程碑逐步移植 snapshot / summarize（读侧）→ 写侧 → 库存参照。
+// 当前进度（M1 片1-2）：doctor 定位/自检、sessions 列会话、invoke 在会话内执行 eda.* JS。
+// 后续按里程碑移植 snapshot / summarize（读侧）→ ensureOpen → 写侧 → 库存参照。
 package main
 
 import (
@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
 )
@@ -25,6 +27,10 @@ func usage() {
 
 命令:
   doctor     检测 EDA CLI 与连接状态（-json 输出机器可读信封）
+  sessions   列出编辑器会话（含用户 GUI 窗口）
+  invoke     在指定会话执行 eda.* JS（EDA API 全集入口）
+             edaforge invoke [--session ID | --latest] [--timeout ms] [--args JSON] <code>
+             code 也可从标准输入管道传入
   version    打印版本
 
 路线图（后续里程碑）:
@@ -51,6 +57,10 @@ func main() {
 		return
 	case "doctor":
 		os.Exit(runDoctor(os.Args[2:]))
+	case "sessions":
+		os.Exit(runSessions(os.Args[2:]))
+	case "invoke":
+		os.Exit(runInvoke(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "尚未实现: %q（见 CHANGELOG 路线图）\n", os.Args[1])
 		usage()
@@ -107,6 +117,116 @@ func runDoctor(args []string) int {
 	return 0
 }
 
+// runSessions 列出编辑器全部会话，便于挑选 invoke 的目标 sessionId。
+func runSessions(args []string) int {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "以 JSON 输出会话数组")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+	ss, err := client.Sessions(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "会话枚举失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(ss)
+		return 0
+	}
+	if len(ss) == 0 {
+		fmt.Println("（EDA 编辑器里没有打开的会话）")
+		return 0
+	}
+	for _, s := range ss {
+		label := orDash(valueOr(s.Title, s.Path))
+		fmt.Printf("%-24s origin=%-5s status=%-7s headless=%-5v %s\n",
+			s.SessionID, orDash(s.Origin), orDash(s.Status), s.Headless, label)
+	}
+	return 0
+}
+
+// runInvoke 在指定会话执行 eda.* JS，把 CLI 信封的 value 原样打印。
+func runInvoke(args []string) int {
+	fs := flag.NewFlagSet("invoke", flag.ContinueOnError)
+	sess := fs.String("session", "", "目标会话 ID（缺省配合 --latest 自动选取）")
+	latest := fs.Bool("latest", false, "自动选第一个 origin=user 且 alive 的会话")
+	timeoutMS := fs.Int("timeout", edacli.DefaultInvokeTimeoutMS, "内层 --timeout（毫秒，上限 30min）")
+	argsJSON := fs.String("args", "", "--args：JSON 对象，代码内经 __CLI__.args 读取（可选）")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	code := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if code == "" {
+		if b, _ := io.ReadAll(os.Stdin); len(b) > 0 {
+			code = strings.TrimSpace(string(b))
+		}
+	}
+	if code == "" {
+		fmt.Fprintln(os.Stderr, "缺少代码：位置参数传入或用管道从 stdin 提供")
+		return 1
+	}
+
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+
+	sid := strings.TrimSpace(*sess)
+	if sid == "" && *latest {
+		ss, serr := client.Sessions(ctx)
+		if serr != nil {
+			fmt.Fprintln(os.Stderr, "会话枚举失败:", serr)
+			return 1
+		}
+		sid = pickUserSession(ss)
+		if sid == "" {
+			fmt.Fprintln(os.Stderr, "未找到可复用的 GUI 会话（请先在 EDA 里打开工程，或显式 --session）")
+			return 2
+		}
+	}
+	if sid == "" {
+		fmt.Fprintln(os.Stderr, "需要 --session <id> 或 --latest（先跑 sessions 查看）")
+		return 1
+	}
+
+	var aj json.RawMessage
+	if s := strings.TrimSpace(*argsJSON); s != "" {
+		aj = json.RawMessage(s)
+	}
+
+	v, err := client.InvokeWithArgs(ctx, sid, code, aj, *timeoutMS)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invoke 失败:", err)
+		return 1
+	}
+	emitJSON(map[string]any{"session": sid, "value": json.RawMessage(v)})
+	return 0
+}
+
+// pickUserSession 选第一个用户 GUI 且存活的会话；无则退回第一个存活会话。
+func pickUserSession(ss []edacli.Session) string {
+	for _, s := range ss {
+		if s.Origin == "user" && s.Status == "alive" {
+			return s.SessionID
+		}
+	}
+	for _, s := range ss {
+		if s.Status == "alive" {
+			return s.SessionID
+		}
+	}
+	return ""
+}
+
 func emitJSON(v any) {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
@@ -118,6 +238,16 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+func valueOr(a, b *string) string {
+	if a != nil && *a != "" {
+		return *a
+	}
+	if b != nil {
+		return *b
+	}
+	return ""
 }
 
 func orDash(s string) string {
