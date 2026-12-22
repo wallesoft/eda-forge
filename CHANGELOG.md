@@ -7,7 +7,12 @@
 
 ### Added
 - 立项骨架：仓库结构、README、Apache-2.0 许可、CI（Linux + Windows）占位。
-- `cmd/edaforge`：自跑 CLI 入口（当前为 usage 占位，后续移植 edacli 定位 + doctor + invoke）。
+- `internal/edacli`：官方 CLI 底座第一片——`Locate`（env → 常见安装路径 → PATH 定位，双版并存消歧）、`Detect`（`--help` 版本探针 + 最低版本闸）、`Doctor`（`doctor` 连通自检并入版本探针与人读结论）、统一 JSON 信封解析（兜 `EXECUTION_ERROR` 裸文本与 `ok=false`）；外部进程调用全过 `Runner` 缝，脱离真 EDA 可测。
+- `cmd/edaforge doctor`：接 CLI 入口，支持 `-json` 机器可读输出；退出码 0=已连接 / 1=定位或自检失败 / 2=已定位但未连接（提示先打开编辑器）。
+- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退。
+
+### Fixed
+- `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
 
 ### 路线图（按里程碑小步移植，非一次性交付）
 - 读侧：`snapshot` / `summarize`（进程内裁剪）/ `netlist` 下钻 / `bom.extract`。

@@ -1,12 +1,12 @@
-# 构建产物 / 二进制
+# 构建产物 / 二进制（根锚定，避免误伤 cmd/edaforge/ 源码目录）
 /bin/
 /dist/
 *.exe
 *.dll
 *.so
 *.dylib
-eda-forge
-edaforge
+/eda-forge
+/edaforge
 
 # 本地配置与密钥（脱敏红线：真实值绝不入库，只放 *.example）
 /config.*.json
