@@ -31,6 +31,7 @@ func usage() {
   invoke     在指定会话执行 eda.* JS（EDA API 全集入口）
              edaforge invoke [--session ID | --latest] [--timeout ms] [--args JSON] <code>
              code 也可从标准输入管道传入
+  snapshot   读取会话工程结构 + 原理图/图页清单（--session ID | --latest，-json）
   version    打印版本
 
 路线图（后续里程碑）:
@@ -61,6 +62,8 @@ func main() {
 		os.Exit(runSessions(os.Args[2:]))
 	case "invoke":
 		os.Exit(runInvoke(os.Args[2:]))
+	case "snapshot":
+		os.Exit(runSnapshot(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "尚未实现: %q（见 CHANGELOG 路线图）\n", os.Args[1])
 		usage()
@@ -210,6 +213,83 @@ func runInvoke(args []string) int {
 	}
 	emitJSON(map[string]any{"session": sid, "value": json.RawMessage(v)})
 	return 0
+}
+
+// runSnapshot 读取指定会话的工程结构快照（读图第一步）。
+func runSnapshot(args []string) int {
+	fs := flag.NewFlagSet("snapshot", flag.ContinueOnError)
+	sess := fs.String("session", "", "目标会话 ID（缺省配合 --latest 自动选取）")
+	latest := fs.Bool("latest", true, "自动选 GUI 会话（默认开）")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出快照")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+	sid := strings.TrimSpace(*sess)
+	if sid == "" && *latest {
+		ss, serr := client.Sessions(ctx)
+		if serr != nil {
+			fmt.Fprintln(os.Stderr, "会话枚举失败:", serr)
+			return 1
+		}
+		sid = pickUserSession(ss)
+	}
+	if sid == "" {
+		fmt.Fprintln(os.Stderr, "需要 --session <id> 或有可复用的 GUI 会话（先跑 sessions 查看）")
+		return 2
+	}
+
+	snap, err := client.Snapshot(ctx, sid)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "snapshot 失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(snap)
+		return 0
+	}
+	fmt.Println("会话    :", sid)
+	fmt.Println("就绪态  :", orDash(snap.ReadyState))
+	if snap.ReadyState != "" && snap.ReadyState != "ready" {
+		fmt.Println("提示    : 工程可能仍在异步加载，清单或不完整（完整 ensureOpen 仪式于 M2 补齐）")
+	}
+	fmt.Println("工程    :", orDash(projectName(snap.Project)))
+	fmt.Println("原理图  :", len(snap.Schematics), "张 / 图页", snap.PageCount(), "面")
+	for _, sch := range snap.Schematics {
+		names := make([]string, 0, len(sch.Pages))
+		for _, p := range sch.Pages {
+			names = append(names, orDash(p.Name))
+		}
+		fmt.Printf("  - %s%s  [%s]\n", orDash(sch.Name), boardSuffix(sch.Board), strings.Join(names, ", "))
+	}
+	return 0
+}
+
+// projectName 从工程信息原始 JSON 里取可读名（name 优先，回落 uuid）。
+func projectName(raw json.RawMessage) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) == nil {
+		if n, ok := m["name"].(string); ok && n != "" {
+			return n
+		}
+		if u, ok := m["uuid"].(string); ok {
+			return u
+		}
+	}
+	return ""
+}
+
+func boardSuffix(b string) string {
+	if b == "" {
+		return ""
+	}
+	return " (板 " + b + ")"
 }
 
 // pickUserSession 选第一个用户 GUI 且存活的会话；无则退回第一个存活会话。
