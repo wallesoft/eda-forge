@@ -1,7 +1,7 @@
 // Command edaforge 是 eda-forge 的自跑 CLI 入口（无模型也能跑，便于评审复现）。
 //
-// 当前进度（M1 片1-4）：doctor 定位/自检、sessions 列会话、invoke 执行 eda.* JS、
-// snapshot 读工程结构、summarize 读网表摘要。
+// 当前进度（M1 读侧已齐）：doctor 定位/自检、sessions 列会话、invoke 执行 eda.* JS、
+// snapshot 读工程结构、summarize 读网表摘要、netlist 下钻查单个网络/器件。
 // 后续按里程碑移植 ensureOpen → 写侧 → 库存参照。
 package main
 
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
@@ -34,6 +35,7 @@ func usage() {
              code 也可从标准输入管道传入
   snapshot   读取会话工程结构 + 原理图/图页清单（--session ID | --latest，-json）
   summarize  读取网表并在进程内裁剪为预算内整板摘要（--session ID | --latest，-json）
+  netlist    下钻查单个网络/器件的连接（--net 名 | --designator 位号，--session/--latest，-json）
   version    打印版本
 
 路线图（后续里程碑）:
@@ -67,6 +69,8 @@ func main() {
 		os.Exit(runSnapshot(os.Args[2:]))
 	case "summarize":
 		os.Exit(runSummarize(os.Args[2:]))
+	case "netlist":
+		os.Exit(runNetlist(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "尚未实现: %q（见 CHANGELOG 路线图）\n", os.Args[1])
 		usage()
@@ -336,6 +340,84 @@ func runSummarize(args []string) int {
 		fmt.Printf("  %-14s %s\n", n, strings.Join(sum.NetsSample[n], " "))
 	}
 	return 0
+}
+
+// runNetlist 在指定会话下钻查询网表切片（--net 网络名 / --designator 位号；皆空回结构自检）。
+func runNetlist(args []string) int {
+	fs := flag.NewFlagSet("netlist", flag.ContinueOnError)
+	sess := fs.String("session", "", "目标会话 ID（缺省配合 --latest 自动选取）")
+	latest := fs.Bool("latest", true, "自动选 GUI 会话（默认开）")
+	net := fs.String("net", "", "下钻：网络名（返回该网络的 pin 清单）")
+	designator := fs.String("designator", "", "下钻：器件位号（返回该器件各 pin 的连接）")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出切片")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+	sid := strings.TrimSpace(*sess)
+	if sid == "" && *latest {
+		ss, serr := client.Sessions(ctx)
+		if serr != nil {
+			fmt.Fprintln(os.Stderr, "会话枚举失败:", serr)
+			return 1
+		}
+		sid = pickUserSession(ss)
+	}
+	if sid == "" {
+		fmt.Fprintln(os.Stderr, "需要 --session <id> 或有可复用的 GUI 会话（先跑 sessions 查看）")
+		return 2
+	}
+
+	r, err := client.Netlist(ctx, sid, *net, *designator)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "netlist 失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(r)
+		return 0
+	}
+	switch r.Mode {
+	case "overview":
+		fmt.Println("会话    :", sid)
+		fmt.Println("形态    : 结构自检（未指定 --net / --designator）")
+		fmt.Printf("器件数  : %d / pin 总数 %d\n", r.CompCount, r.PinTotal)
+		fmt.Println("顶层键  :", strings.Join(r.TopKeys, ", "))
+		if r.Hint != "" {
+			fmt.Println("提示    :", r.Hint)
+		}
+	case "net":
+		fmt.Printf("网络 %s：%d 个 pin\n", r.Net, r.PinCount)
+		for _, p := range r.Pins {
+			fmt.Printf("  %-6s pin %-4s (%s)\n", orDash(p.Designator), orDash(p.Pin), orDash(p.PinName))
+		}
+	case "component":
+		if r.Error != "" {
+			fmt.Println("结果    :", r.Error)
+			return 1
+		}
+		fmt.Printf("器件 %s 连接：\n", orDash(r.Designator))
+		for _, pin := range sortedKeys(r.Connections) {
+			fmt.Printf("  pin %-4s → %s\n", pin, orDash(r.Connections[pin]))
+		}
+	}
+	return 0
+}
+
+// sortedKeys 返回 map 键的升序切片，使下钻连接表输出稳定可复现。
+func sortedKeys(m map[string]string) []string {
+	ks := make([]string, 0, len(m))
+	for k := range m {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return ks
 }
 
 // projectName 从工程信息原始 JSON 里取可读名（name 优先，回落 uuid）。

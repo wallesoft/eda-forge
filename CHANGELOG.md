@@ -15,7 +15,9 @@
 - `cmd/edaforge snapshot`：`--session ID`/`--latest`（默认开）自动选 GUI 会话、`-json`；打印就绪态/工程名/原理图与图页清单。
 - `internal/edacli` sch.summarize（M1 片4）：`Summarize` 单次 invoke 读当前激活图页网表，裁剪在 JS 侧进程内完成（器件表 + net→pins 聚合，各自截样：器件 ≤150、网络 ≤50、每网络 pin ≤40），大原文不跨进程回传；`Summary` 结构字段 + `EnforceBudget` Go 侧防御性二次收敛（预算上限且置 `Truncated`，网络样本按键升序截断保证可复现）+ `NetList`；图页未激活时依赖 invoke 护栏将 `DOCUMENT_NOT_ACTIVE` 可读化上抛（完整激活仪式于 M2 补齐）。
 - `cmd/edaforge summarize`：`--session ID`/`--latest`（默认开）自动选 GUI 会话、`-json`；打印器件/网络计数与样本清单（悬空器件提示）。
-- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退、invoke 入参形状/超时收敛/`--args` 校验/大小代码通道切换与临时文件清理/`InvokeInto` 反序列化/`Sessions` 解析、snapshot 解析/空 session 护栏/空工程/`EXECUTION_ERROR` 可读回传、summarize 解析/空 session 护栏/`EXECUTION_ERROR` 可读回传/`EnforceBudget` 器件与网络截断/`NetList` 排序。
+- `internal/edacli` sch.netlist 下钻（M1 片5）：`Netlist` 三态——无 net/designator 回结构自检（顶层键/器件数/pin 总数）、`net` 回该网络的 pin 清单（截样 ≤300）、`designator` 回该器件 props + 各 pin→网络连接；统一自描述体 `NetlistResult`（按 `Mode` 取字段）。net/designator **走 `--args` 结构化通道**（代码内读 `__CLI__.args`）而非拼进 JS 字面量，从根上免掉注入面；不回原样网表（token 红线）。
+- `cmd/edaforge netlist`：`--net 名`/`--designator 位号`/`--session ID`/`--latest`（默认开）/`-json`；分态打印自检摘要、网络 pin 清单或器件连接表（键升序保证可复现）。
+- `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退、invoke 入参形状/超时收敛/`--args` 校验/大小代码通道切换与临时文件清理/`InvokeInto` 反序列化/`Sessions` 解析、snapshot 解析/空 session 护栏/空工程/`EXECUTION_ERROR` 可读回传、summarize 解析/空 session 护栏/`EXECUTION_ERROR` 可读回传/`EnforceBudget` 器件与网络截断/`NetList` 排序、netlist 三态（overview/net/component）解析/位号查无回错/空 session 护栏/`EXECUTION_ERROR` 可读回传/`--args` 结构化传参断言。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
