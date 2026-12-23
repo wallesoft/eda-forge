@@ -25,6 +25,8 @@
 - `internal/ensureopen` 单元测试（片2）：notLoaded→loading→ready 序列轮询到就绪 / 已 ready 单次即返且探针 `getReadyState` / 始终未就绪按预算超时回可读错 / 空 sessionId 零进程调用 / `EXECUTION_ERROR` 首失败即上抛——经 `edacli.NewClient` 注入假 Runner 固化时序。
 - `internal/ensureopen` `ListPages` / `ActivatePage`（M2 片3，图页激活闸）：`ListPages` 封 `getAllSchematicPagesInfo` 枚举原理图图页（列出 ≠ 已打开）；`ActivatePage` 先 `openDocument`（uuid 走 `__CLI__.args` 结构化通道，免注入）同步激活，再尽力探一次 `waitForDocumentReady`——但该 API 图页已激活时永不返回，只给 5s 短预算、无论成败都放行（openDocument 后即可读），把不可靠的 wait 类 API 挡在仪式链关键路径外。空 sessionId/uuid 前置拦截。
 - `internal/ensureopen` 单元测试（片3）：ListPages 解析/空会话护栏；ActivatePage uuid 经 `--args` 不进 `--code`（防注入断言）/ `waitForDocumentReady` 挂起时降级放行且带 5s 短超时 / `openDocument` 失败即上抛不空跑 wait / 空 uuid·session 零进程调用。
+- `internal/ensureopen` `WaitPages`（M2 片4，枚举水合轮询）：`getReadyState=ready` 与图页清单填充是两个异步事件，ready 后清单仍可能晚 1~2s 才非空——单次空枚举不可当「工程无图页」终答。`WaitPages` 复用 `ListPages` 轮询到非空即返（命中即 break，预算耗尽仍空才回可读错）；invoke 错误立即上抛不空转。固化「空=不存在需用重试窗口证实」的不变量。
+- `internal/ensureopen` 单元测试（片4）：空/空/非空 序列轮询到水合后返回 / 首轮即非空只调一次 / 始终空按预算定论「无图页」（多轮非首空即判）/ `ListPages` 报错首次即上抛不空转。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。

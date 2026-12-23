@@ -4,7 +4,7 @@
 // 报 DOCUMENT_NOT_ACTIVE——跳过任一道都会静默拿到空结果。本包把这套时序收敛成一个入口。
 //
 // M2 仪式底座逐步落地：resolveSession 会话复用/新建（片1）· WaitReady 工程就绪轮询（片2）·
-// ListPages/ActivatePage 图页激活（片3）；端到端集成与页选择策略在后续片补齐。
+// ListPages/ActivatePage 图页激活（片3）· WaitPages 枚举水合轮询（片4）；端到端集成与页选择策略在后续片补齐。
 package ensureopen
 
 import (
@@ -166,6 +166,31 @@ func (m *Manager) ListPages(ctx context.Context, sessionID string) ([]Page, erro
 		return nil, fmt.Errorf("枚举图页失败: %w", err)
 	}
 	return pages, nil
+}
+
+// WaitPages 轮询枚举图页直到非空（水合兜底）。getReadyState=ready 与图页清单填充是两个
+// 异步事件——ready 后清单仍可能晚 1~2s 才非空，故单次空枚举不可当作「工程无图页」的
+// 终答。命中非空即返回；复用 pollInterval/readyBudget 节奏，预算耗尽仍空才回可读错。
+// invoke 错误（非空否问题）立即上抛不空转。
+func (m *Manager) WaitPages(ctx context.Context, sessionID string) ([]Page, error) {
+	deadline := time.Now().Add(m.readyBudget)
+	for {
+		pages, err := m.ListPages(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if len(pages) > 0 {
+			return pages, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("该工程没有原理图图页（已等待水合 %v）", m.readyBudget)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(m.pollInterval):
+		}
+	}
 }
 
 // jsOpenDocument 激活指定图页：uuid 走 __CLI__.args 结构化通道读取（非拼进 JS 字面量），

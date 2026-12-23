@@ -397,3 +397,86 @@ func TestActivatePageEmptyGuards(t *testing.T) {
 		t.Errorf("均应前置拦截，calls=%d", len(calls))
 	}
 }
+
+// frPagesSeq 让 getAllSchematicPagesInfo 依 lists 顺序应答（越界取末位），模拟清单晚到水合。
+func frPagesSeq(lists []string, calls *[][]string) edacli.Runner {
+	n := 0
+	return func(_ context.Context, exe string, args ...string) (string, string, error) {
+		*calls = append(*calls, append([]string{exe}, args...))
+		if !strings.Contains(argVal(args, "--code"), "getAllSchematicPagesInfo") {
+			return "", "", errors.New("unexpected: " + strings.Join(args, " "))
+		}
+		s := lists[len(lists)-1]
+		if n < len(lists) {
+			s = lists[n]
+		}
+		n++
+		return `{"ok":true,"value":` + s + `}`, "", nil
+	}
+}
+
+// TestWaitPagesPollsUntilHydrated 验证前两轮空、第三轮非空时轮询到水合后返回。
+func TestWaitPagesPollsUntilHydrated(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPagesSeq([]string{`[]`, `[]`, `[{"uuid":"u1@h","name":"P1"}]`}, &calls)))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 2 * time.Second
+	pages, err := m.WaitPages(context.Background(), "S1")
+	if err != nil {
+		t.Fatalf("应轮询到水合: %v", err)
+	}
+	if len(pages) != 1 || pages[0].Name != "P1" {
+		t.Errorf("pages=%+v", pages)
+	}
+	if len(calls) < 3 {
+		t.Errorf("应至少轮询 3 次，calls=%d", len(calls))
+	}
+}
+
+// TestWaitPagesImmediate 验证首轮即非空时只调一次。
+func TestWaitPagesImmediate(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPagesSeq([]string{`[{"uuid":"u1@h","name":"P1"}]`}, &calls)))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 2 * time.Second
+	if _, err := m.WaitPages(context.Background(), "S1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("已水合应只调一次，calls=%d", len(calls))
+	}
+}
+
+// TestWaitPagesEmptyAfterBudget 验证始终空枚举时按预算才定论「无图页」，非首空即误判。
+func TestWaitPagesEmptyAfterBudget(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPagesSeq([]string{`[]`}, &calls)))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 50 * time.Millisecond
+	_, err := m.WaitPages(context.Background(), "S1")
+	if err == nil || !strings.Contains(err.Error(), "没有原理图图页") {
+		t.Fatalf("预算耗尽应定论无图页: %v", err)
+	}
+	if len(calls) < 2 {
+		t.Errorf("应轮询多次再定论而非首空即判，calls=%d", len(calls))
+	}
+}
+
+// TestWaitPagesPropagatesError 验证 ListPages 报错立即上抛、不空转轮询。
+func TestWaitPagesPropagatesError(t *testing.T) {
+	var calls [][]string
+	run := func(_ context.Context, exe string, args ...string) (string, string, error) {
+		calls = append(calls, append([]string{exe}, args...))
+		return "EXECUTION_ERROR: boom", "", nil
+	}
+	m := New(edacli.NewClient("x", run))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 2 * time.Second
+	_, err := m.WaitPages(context.Background(), "S1")
+	if err == nil || !strings.Contains(err.Error(), "枚举图页失败") {
+		t.Errorf("应包装 ListPages 错上抛: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("首次错误即返回不空转，calls=%d", len(calls))
+	}
+}
