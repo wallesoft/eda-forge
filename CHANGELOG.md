@@ -29,6 +29,8 @@
 - `internal/ensureopen` 单元测试（片4）：空/空/非空 序列轮询到水合后返回 / 首轮即非空只调一次 / 始终空按预算定论「无图页」（多轮非首空即判）/ `ListPages` 报错首次即上抛不空转。
 - `internal/ensureopen` `EnsureOpen`（M2 片5，仪式链端到端收口）：组合 `ResolveSession → WaitReady → WaitPages → 选页 → ActivatePage` 一次调用到位。选页策略——指定 `pageName` 精确匹配（重名报 `NeedPageSelectionError{duplicate}`）、单页直取、多页未指定则探当前页（`getCurrentSchematicPageInfo`）命中即复用、探不到回 `NeedPageSelectionError{ambiguous}` 交由上层反问用户而非瞎猜；`annotateBoards` 只读补标所属原理图/板名（失败静默跳过）。stale 会话（`SESSION_NOT_FOUND`/closed）经 `isStaleSessionErr` 识别后 `DropSession` 重走一次。`NeedPageSelectionError` 是反问信号非硬失败，文案刻意避开 session/not found/closed 关键词以免误触发重试。
 - `internal/ensureopen` 集成测试（片5）：全链假 CLI 状态机（按 `--code` 分派 getReadyState / getAllSchematicPagesInfo / getAllSchematicsInfo / getCurrentSchematicPageInfo / openDocument / waitForDocumentReady）覆盖单页直取、按名命中、名不存在、多页歧义反问、重名、探当前页复用、stale 会话重试、复用 user 会话不重复 open 等完整调用序列，固化仪式链时序与前置闸喂足（origin=user alive + ready 后非空页）。
+- `internal/edacli` `Bom`（M4 片1，bom.extract）：`sch_Netlist.getNetlist()` 在 EDA 进程内按 C 码聚合成结构化物料清单（元件/位号/封装/C 码），只回紧凑清单不含网络连接（与 summarize/netlist 互补）。同一 C 码的位号归并为一行（`Designators` 升序保留全部位号供溯源、`Qty` 为需求数）；未编码的退用位号作键各成一行（不把不同的无码料错误合并，保证无遗漏/无重复）；C 码兼容 `Supplier #JLCPCB`/`LCSC`/`C#`/`Supplier #LCSC` 多个属性名。`CodedCount` 现成供下游分诊（existing/purchase）。token 红线同 summarize：聚合与截样（≤200 行）在 JS 侧就地完成，Go 侧 `EnforceBudget` 再套一道防御性收敛（`ItemCount`/`CodedCount` 仍反映全量）。图页未激活时由 invoke 护栏可读化上抛，配合 ensureopen 先激活再读。
+- `internal/edacli` 单元测试（M4 片1）：Bom 解析行/字段映射与 getNetlist 探针断言 / 空 sessionID 护栏零进程调用 / `EXECUTION_ERROR` 保留可读上下文上抛 / 行超预算截到 200 且保留全量计数 / `SortDesignators` 位号升序。真工程验收（抽取无遗漏/无重复/C 码可溯源）随 M4 片5 端到端补齐。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
