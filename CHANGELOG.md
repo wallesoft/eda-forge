@@ -23,6 +23,8 @@
 - `internal/ensureopen` 单元测试：复用用户 GUI 会话 / 按路径命中复用不重复 open / 无匹配走 open 新建并带 `--path` / 无存活用户会话报可读错且不误 open / 不存在路径先于起进程拦截（零调用）——经 `edacli.NewClient` 注入假 Runner 脱离真 EDA。
 - `internal/ensureopen` `WaitReady`（M2 片2，读取侧第一道闸）：轮询 `dmt_Project.getReadyState()` 到 `ready`——`open` 返回 sessionId 只代表窗口建立、工程内容仍在异步加载，早期返 notLoaded/loading。默认 1s 间隔 / 40s 预算（`pollInterval`/`readyBudget` 抽为字段，单测调小免真等、且预算须 < `edacli.CallTimeout`）；空 sessionId 前置拦截不起进程；invoke 首次失败即包装上抛不空转。禁用固定 sleep（加载耗时随工程大小波动）。
 - `internal/ensureopen` 单元测试（片2）：notLoaded→loading→ready 序列轮询到就绪 / 已 ready 单次即返且探针 `getReadyState` / 始终未就绪按预算超时回可读错 / 空 sessionId 零进程调用 / `EXECUTION_ERROR` 首失败即上抛——经 `edacli.NewClient` 注入假 Runner 固化时序。
+- `internal/ensureopen` `ListPages` / `ActivatePage`（M2 片3，图页激活闸）：`ListPages` 封 `getAllSchematicPagesInfo` 枚举原理图图页（列出 ≠ 已打开）；`ActivatePage` 先 `openDocument`（uuid 走 `__CLI__.args` 结构化通道，免注入）同步激活，再尽力探一次 `waitForDocumentReady`——但该 API 图页已激活时永不返回，只给 5s 短预算、无论成败都放行（openDocument 后即可读），把不可靠的 wait 类 API 挡在仪式链关键路径外。空 sessionId/uuid 前置拦截。
+- `internal/ensureopen` 单元测试（片3）：ListPages 解析/空会话护栏；ActivatePage uuid 经 `--args` 不进 `--code`（防注入断言）/ `waitForDocumentReady` 挂起时降级放行且带 5s 短超时 / `openDocument` 失败即上抛不空跑 wait / 空 uuid·session 零进程调用。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。

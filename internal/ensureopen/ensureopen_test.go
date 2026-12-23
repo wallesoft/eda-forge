@@ -256,3 +256,144 @@ func TestWaitReadyInvokeError(t *testing.T) {
 		t.Errorf("首次 invoke 失败即返回，calls=%d", len(calls))
 	}
 }
+
+// argVal 取 --flag 后的值（单测断言入参形状）。
+func argVal(args []string, flag string) string {
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// frPages 造一个按 --code 内容分派的假 Runner：枚举页/激活/就绪探针分别可控。
+func frPages(listJSON string, openOK, waitOK bool, calls *[][]string) edacli.Runner {
+	return func(_ context.Context, exe string, args ...string) (string, string, error) {
+		*calls = append(*calls, append([]string{exe}, args...))
+		code := argVal(args, "--code")
+		switch {
+		case strings.Contains(code, "getAllSchematicPagesInfo"):
+			return `{"ok":true,"value":` + listJSON + `}`, "", nil
+		case strings.Contains(code, "openDocument"):
+			if openOK {
+				return `{"ok":true,"value":"u1@h"}`, "", nil
+			}
+			return "EXECUTION_ERROR: DOCUMENT_NOT_ACTIVE", "", nil
+		case strings.Contains(code, "waitForDocumentReady"):
+			if waitOK {
+				return `{"ok":true,"value":true}`, "", nil
+			}
+			return "EXECUTION_ERROR: timeout", "", nil
+		}
+		return "", "", errors.New("unexpected: " + strings.Join(args, " "))
+	}
+}
+
+func indexOfCmdContains(calls [][]string, sub string) int {
+	for i, c := range calls {
+		if strings.Contains(argVal(c, "--code"), sub) {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestListPagesParses 验证枚举图页解析与探针。
+func TestListPagesParses(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPages(
+		`[{"uuid":"u1@h","name":"Page1"},{"uuid":"u2@h","name":"Page2"}]`, true, true, &calls)))
+	pages, err := m.ListPages(context.Background(), "S1")
+	if err != nil {
+		t.Fatalf("应解析图页: %v", err)
+	}
+	if len(pages) != 2 || pages[0].Name != "Page1" {
+		t.Errorf("pages=%+v", pages)
+	}
+	if !strings.Contains(argVal(calls[0], "--code"), "getAllSchematicPagesInfo") {
+		t.Errorf("应探针 getAllSchematicPagesInfo: %v", calls[0])
+	}
+}
+
+// TestListPagesEmptySessionGuard 验证空 sessionId 前置拦截。
+func TestListPagesEmptySessionGuard(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPages(`[]`, true, true, &calls)))
+	if _, err := m.ListPages(context.Background(), ""); err == nil {
+		t.Fatal("空 sessionId 应报错")
+	}
+	if len(calls) != 0 {
+		t.Errorf("应前置拦截不起进程，calls=%d", len(calls))
+	}
+}
+
+// TestActivatePagePassesUUIDViaArgsNoInjection 验证 uuid 走 --args 通道而非拼进 --code。
+func TestActivatePagePassesUUIDViaArgsNoInjection(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPages(`[]`, true, true, &calls)))
+	dangerous := "x';alert(" // 含单引号/分号，若拼进 JS 字面量会越界
+	if err := m.ActivatePage(context.Background(), "S1", dangerous); err != nil {
+		t.Fatalf("激活应成功: %v", err)
+	}
+	i := indexOfCmdContains(calls, "openDocument")
+	if i < 0 {
+		t.Fatal("应调 openDocument")
+	}
+	argsJSON := argVal(calls[i], "--args")
+	code := argVal(calls[i], "--code")
+	if !strings.Contains(argsJSON, "x';alert") {
+		t.Errorf("uuid 应经 --args 传递: %s", argsJSON)
+	}
+	if strings.Contains(code, "alert") {
+		t.Errorf("uuid 不应被拼进 --code: %s", code)
+	}
+	// open 后应尽力探一次 waitForDocumentReady。
+	if indexOfCmdContains(calls, "waitForDocumentReady") < 0 {
+		t.Errorf("激活后应探一次 waitForDocumentReady")
+	}
+}
+
+// TestActivatePageWaitHangsDegrades 验证 waitForDocumentReady 挂起/失败时 ActivatePage 仍放行。
+func TestActivatePageWaitHangsDegrades(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPages(`[]`, true, false, &calls)))
+	if err := m.ActivatePage(context.Background(), "S1", "u1@h"); err != nil {
+		t.Fatalf("wait 挂起应降级不阻断: %v", err)
+	}
+	wi := indexOfCmdContains(calls, "waitForDocumentReady")
+	if wi < 0 {
+		t.Fatal("应探 waitForDocumentReady")
+	}
+	if got := argVal(calls[wi], "--timeout"); got != "5000" {
+		t.Errorf("waitForDocumentReady 应给 5s 短预算，got %s", got)
+	}
+}
+
+// TestActivatePageOpenDocumentErrorStops 验证 openDocument 失败即上抛、不空跑 waitForDocumentReady。
+func TestActivatePageOpenDocumentErrorStops(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPages(`[]`, false, true, &calls)))
+	err := m.ActivatePage(context.Background(), "S1", "u1@h")
+	if err == nil || !strings.Contains(err.Error(), "激活图页失败") {
+		t.Fatalf("openDocument 失败应上抛: %v", err)
+	}
+	if indexOfCmdContains(calls, "waitForDocumentReady") >= 0 {
+		t.Errorf("激活失败不应再跑 waitForDocumentReady")
+	}
+}
+
+// TestActivatePageEmptyGuards 验证空 uuid / 空 sessionId 前置拦截、零进程调用。
+func TestActivatePageEmptyGuards(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frPages(`[]`, true, true, &calls)))
+	if err := m.ActivatePage(context.Background(), "S1", ""); err == nil {
+		t.Fatal("空 uuid 应报错")
+	}
+	if err := m.ActivatePage(context.Background(), "", "u1@h"); err == nil {
+		t.Fatal("空 sessionId 应报错")
+	}
+	if len(calls) != 0 {
+		t.Errorf("均应前置拦截，calls=%d", len(calls))
+	}
+}

@@ -3,12 +3,13 @@
 // 强制闸——open 返回 sessionId 只代表窗口建立（内容异步加载）、图页未激活时读取直接
 // 报 DOCUMENT_NOT_ACTIVE——跳过任一道都会静默拿到空结果。本包把这套时序收敛成一个入口。
 //
-// M2 仪式底座逐步落地：resolveSession 会话复用/新建（片1）· WaitReady 工程就绪轮询（片2）；
-// 图页激活与端到端集成在后续片补齐。
+// M2 仪式底座逐步落地：resolveSession 会话复用/新建（片1）· WaitReady 工程就绪轮询（片2）·
+// ListPages/ActivatePage 图页激活（片3）；端到端集成与页选择策略在后续片补齐。
 package ensureopen
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,6 +141,66 @@ func (m *Manager) WaitReady(ctx context.Context, sessionID string) error {
 		case <-time.After(m.pollInterval):
 		}
 	}
+}
+
+// Page 是一张原理图图页（枚举自 getAllSchematicPagesInfo）。Board/Schematic 为后续片
+// best-effort 补标（所属板/原理图名），可空。
+type Page struct {
+	UUID      string `json:"uuid"`
+	Name      string `json:"name"`
+	Board     string `json:"board,omitempty"`
+	Schematic string `json:"schematic,omitempty"`
+}
+
+// jsListPages 枚举原理图图页（闸二前置）。能列出图页 ≠ 该页已打开，两者粒度不同——
+// 真读前还须对目标页 ActivatePage。
+const jsListPages = `const ps = await eda.dmt_Schematic.getAllSchematicPagesInfo(); return ps.map(p => ({uuid: p.uuid, name: p.name}))`
+
+// ListPages 列出会话内的原理图图页。空 sessionId 前置拦截不起进程。
+func (m *Manager) ListPages(ctx context.Context, sessionID string) ([]Page, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("ListPages 需要 sessionId")
+	}
+	var pages []Page
+	if err := m.cli.InvokeInto(ctx, sessionID, jsListPages, &pages); err != nil {
+		return nil, fmt.Errorf("枚举图页失败: %w", err)
+	}
+	return pages, nil
+}
+
+// jsOpenDocument 激活指定图页：uuid 走 __CLI__.args 结构化通道读取（非拼进 JS 字面量），
+// 从根上免掉注入面。openDocument 同步返回后该页即可读。
+const jsOpenDocument = `const a = (typeof __CLI__ !== 'undefined' && __CLI__.args) || {}; return await eda.dmt_EditorControl.openDocument(a.uuid || '')`
+
+// jsWaitDocReady 是文档就绪探针。实测：图页已激活时该 API 永不返回（挂到 CLI 超时才脱手），
+// 绝不可当作可靠阻塞调用放进仪式链。
+const jsWaitDocReady = `return await eda.dmt_EditorControl.waitForDocumentReady()`
+
+// docReadyBudget 是给 waitForDocumentReady 单独分配的短预算（远小于 invoke 默认 30s）：
+// 成功最好，挂起/失败只忽略放行——openDocument 同步返回后即可读，就绪等待本身多余。
+const docReadyBudget = 5000
+
+// ActivatePage 走完闸二：先 openDocument 激活目标图页（必需，失败即上抛），再尽力探一次
+// waitForDocumentReady——但因其「已完成」态永不返回，只给 5s 短预算，无论成败都放行，
+// 不让仪式链吃满外闸。真正的兼底是读取侧对 DOCUMENT_NOT_ACTIVE / stale-session 的重试。
+// 空 sessionId / 空 uuid 均前置拦截不起进程。
+func (m *Manager) ActivatePage(ctx context.Context, sessionID, pageUUID string) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("ActivatePage 需要 sessionId")
+	}
+	if strings.TrimSpace(pageUUID) == "" {
+		return fmt.Errorf("ActivatePage 需要图页 uuid")
+	}
+	args, err := json.Marshal(map[string]string{"uuid": pageUUID})
+	if err != nil {
+		return fmt.Errorf("序列化图页参数失败: %w", err)
+	}
+	if _, err := m.cli.InvokeWithArgs(ctx, sessionID, jsOpenDocument, args, edacli.DefaultInvokeTimeoutMS); err != nil {
+		return fmt.Errorf("激活图页失败: %w", err)
+	}
+	// 尽力等就绪，但绝不因它挂起而阻断：短预算 + 失败忽略。
+	_ = m.cli.InvokeIntoWithTimeout(ctx, sessionID, jsWaitDocReady, docReadyBudget, nil)
+	return nil
 }
 
 // DropSession 从缓存剔除一个已失效的 sessionId（供后续「会话中途被关」的重试路径复用）。
