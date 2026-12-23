@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
 )
@@ -160,4 +161,98 @@ func hasArgStr(argv []string, flag string) bool {
 		}
 	}
 	return false
+}
+
+// frInvoke 造返回就绪态序列的假 Runner：每次 invoke 依 states 顺序回一个态（越界取末位）。
+func frInvoke(states []string, calls *[][]string) edacli.Runner {
+	n := 0
+	return func(_ context.Context, exe string, args ...string) (string, string, error) {
+		*calls = append(*calls, append([]string{exe}, args...))
+		if len(args) == 0 || args[0] != "invoke" {
+			return "", "", errors.New("unexpected: " + strings.Join(args, " "))
+		}
+		s := states[len(states)-1]
+		if n < len(states) {
+			s = states[n]
+		}
+		n++
+		return `{"ok":true,"value":"` + s + `"}`, "", nil
+	}
+}
+
+// TestWaitReadyPollsToReady 验证 notLoaded→loading→ready 序列轮询到 ready 后返回。
+func TestWaitReadyPollsToReady(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frInvoke([]string{"notLoaded", "loading", "ready"}, &calls)))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 2 * time.Second
+	if err := m.WaitReady(context.Background(), "S1"); err != nil {
+		t.Fatalf("应轮询到 ready: %v", err)
+	}
+	if len(calls) < 3 {
+		t.Errorf("应按序列轮询 ≥3 次，calls=%d", len(calls))
+	}
+}
+
+// TestWaitReadyImmediate 验证已 ready 时单次 invoke 即返回，且探针的是 getReadyState。
+func TestWaitReadyImmediate(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frInvoke([]string{"ready"}, &calls)))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 2 * time.Second
+	if err := m.WaitReady(context.Background(), "S1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("已 ready 应只调一次，calls=%d", len(calls))
+	}
+	if joined := strings.Join(calls[0], " "); !strings.Contains(joined, "getReadyState") {
+		t.Errorf("应探针 getReadyState: %s", joined)
+	}
+}
+
+// TestWaitReadyTimeout 验证始终未就绪时按预算超时回可读错。
+func TestWaitReadyTimeout(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frInvoke([]string{"loading"}, &calls)))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = 50 * time.Millisecond
+	err := m.WaitReady(context.Background(), "S1")
+	if err == nil {
+		t.Fatal("未就绪应超时报错")
+	}
+	if !strings.Contains(err.Error(), "超时") {
+		t.Errorf("错误应含超时: %v", err)
+	}
+}
+
+// TestWaitReadyEmptySessionGuard 验证空 sessionId 前置拦截、不起进程。
+func TestWaitReadyEmptySessionGuard(t *testing.T) {
+	var calls [][]string
+	m := New(edacli.NewClient("x", frInvoke([]string{"ready"}, &calls)))
+	if err := m.WaitReady(context.Background(), ""); err == nil {
+		t.Fatal("空 sessionId 应报错")
+	}
+	if len(calls) != 0 {
+		t.Errorf("应前置拦截不起进程，calls=%d", len(calls))
+	}
+}
+
+// TestWaitReadyInvokeError 验证 EXECUTION_ERROR 首次失败即包装上抛、不重试轮询。
+func TestWaitReadyInvokeError(t *testing.T) {
+	var calls [][]string
+	run := func(_ context.Context, exe string, args ...string) (string, string, error) {
+		calls = append(calls, append([]string{exe}, args...))
+		return "EXECUTION_ERROR: no such api", "", nil
+	}
+	m := New(edacli.NewClient("x", run))
+	m.pollInterval = time.Millisecond
+	m.readyBudget = time.Second
+	err := m.WaitReady(context.Background(), "S1")
+	if err == nil || !strings.Contains(err.Error(), "读取就绪状态失败") {
+		t.Errorf("invoke 错误应包装上抛: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("首次 invoke 失败即返回，calls=%d", len(calls))
+	}
 }

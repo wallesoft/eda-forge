@@ -3,8 +3,8 @@
 // 强制闸——open 返回 sessionId 只代表窗口建立（内容异步加载）、图页未激活时读取直接
 // 报 DOCUMENT_NOT_ACTIVE——跳过任一道都会静默拿到空结果。本包把这套时序收敛成一个入口。
 //
-// M2 片1（本文件）只做第一步：resolveSession——按工程路径找可复用会话，找不到才 open，
-// 避免每次调用都重开窗口。就绪轮询与图页激活在后续片补齐。
+// M2 仪式底座逐步落地：resolveSession 会话复用/新建（片1）· WaitReady 工程就绪轮询（片2）；
+// 图页激活与端到端集成在后续片补齐。
 package ensureopen
 
 import (
@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
 )
@@ -24,11 +25,27 @@ type Manager struct {
 	cli   *edacli.Client
 	mu    sync.Mutex
 	cache map[string]string // key：归一化工程路径 或 "user" → sessionId
+
+	// 就绪轮询节奏（默认取真值；单测调小避免真等）。预算须 < edacli.CallTimeout，
+	// 给每轮 invoke 留足返回时间。
+	pollInterval time.Duration
+	readyBudget  time.Duration
 }
+
+// 就绪轮询默认节奏：1s 间隔、40s 总预算（实测 open 返回后工程仍异步加载数秒）。
+const (
+	defaultPollInterval = time.Second
+	defaultReadyBudget  = 40 * time.Second
+)
 
 // New 用一个已定位的 edacli.Client 构造 Manager。
 func New(cli *edacli.Client) *Manager {
-	return &Manager{cli: cli, cache: make(map[string]string)}
+	return &Manager{
+		cli:          cli,
+		cache:        make(map[string]string),
+		pollInterval: defaultPollInterval,
+		readyBudget:  defaultReadyBudget,
+	}
 }
 
 // CLI 暴露底层 client，供同包后续片（就绪/激活仪式）与调用方复用。
@@ -92,6 +109,37 @@ func (m *Manager) ResolveSession(ctx context.Context, projectPath string) (strin
 	}
 	m.cache[key] = sid
 	return sid, nil
+}
+
+// jsReadyState 探针工程加载态（闸一）。open 返回 sessionId 只代表窗口建立，工程内容
+// 仍在异步加载，早期会返 notLoaded/loading，就绪后才是 ready。
+const jsReadyState = `return await eda.dmt_Project.getReadyState()`
+
+// WaitReady 轮询工程加载到 ready（读取侧第一道闸）。禁用固定 sleep——加载耗时随工程
+// 大小波动，只有轮询 getReadyState 能可靠判定。超时/上下文取消均回可读错误。
+// 空 sessionId 前置拦截，不起进程。
+func (m *Manager) WaitReady(ctx context.Context, sessionID string) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("WaitReady 需要 sessionId")
+	}
+	deadline := time.Now().Add(m.readyBudget)
+	for {
+		var state string
+		if err := m.cli.InvokeInto(ctx, sessionID, jsReadyState, &state); err != nil {
+			return fmt.Errorf("读取就绪状态失败: %w", err)
+		}
+		if state == "ready" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("工程加载超时（仍为 %s）", state)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(m.pollInterval):
+		}
+	}
 }
 
 // DropSession 从缓存剔除一个已失效的 sessionId（供后续「会话中途被关」的重试路径复用）。

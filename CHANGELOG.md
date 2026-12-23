@@ -21,6 +21,8 @@
 - `internal/edacli` `Open` / `NewClient`（M2 片1）：`Open` 封 `open --path`→sessionId（注明仅代表会话建立、内容仍在异步加载）；`NewClient(exe, run)` 作显式注入接缝（单测喂假 Runner / 调用方自带进程策略）。
 - `internal/ensureopen` resolveSession（M2 片1，仪式底座第一步）：`Manager` 带会话复用缓存；空 `projectPath` 走「解读用户当前 GUI 工程」——取 `origin=user` 且 `alive` 的会话（次选 Path 未知的存活会话），只读不代开，找不到回可读错引导；带路径先校验文件存在 + 归一化匹配复用，无匹配才 `Open` 新建并入缓存；`DropSession` 供后续失效重试；`normPath` 统一盘符/大小写/斜杠形态。
 - `internal/ensureopen` 单元测试：复用用户 GUI 会话 / 按路径命中复用不重复 open / 无匹配走 open 新建并带 `--path` / 无存活用户会话报可读错且不误 open / 不存在路径先于起进程拦截（零调用）——经 `edacli.NewClient` 注入假 Runner 脱离真 EDA。
+- `internal/ensureopen` `WaitReady`（M2 片2，读取侧第一道闸）：轮询 `dmt_Project.getReadyState()` 到 `ready`——`open` 返回 sessionId 只代表窗口建立、工程内容仍在异步加载，早期返 notLoaded/loading。默认 1s 间隔 / 40s 预算（`pollInterval`/`readyBudget` 抽为字段，单测调小免真等、且预算须 < `edacli.CallTimeout`）；空 sessionId 前置拦截不起进程；invoke 首次失败即包装上抛不空转。禁用固定 sleep（加载耗时随工程大小波动）。
+- `internal/ensureopen` 单元测试（片2）：notLoaded→loading→ready 序列轮询到就绪 / 已 ready 单次即返且探针 `getReadyState` / 始终未就绪按预算超时回可读错 / 空 sessionId 零进程调用 / `EXECUTION_ERROR` 首失败即上抛——经 `edacli.NewClient` 注入假 Runner 固化时序。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
