@@ -27,6 +27,8 @@
 - `internal/ensureopen` 单元测试（片3）：ListPages 解析/空会话护栏；ActivatePage uuid 经 `--args` 不进 `--code`（防注入断言）/ `waitForDocumentReady` 挂起时降级放行且带 5s 短超时 / `openDocument` 失败即上抛不空跑 wait / 空 uuid·session 零进程调用。
 - `internal/ensureopen` `WaitPages`（M2 片4，枚举水合轮询）：`getReadyState=ready` 与图页清单填充是两个异步事件，ready 后清单仍可能晚 1~2s 才非空——单次空枚举不可当「工程无图页」终答。`WaitPages` 复用 `ListPages` 轮询到非空即返（命中即 break，预算耗尽仍空才回可读错）；invoke 错误立即上抛不空转。固化「空=不存在需用重试窗口证实」的不变量。
 - `internal/ensureopen` 单元测试（片4）：空/空/非空 序列轮询到水合后返回 / 首轮即非空只调一次 / 始终空按预算定论「无图页」（多轮非首空即判）/ `ListPages` 报错首次即上抛不空转。
+- `internal/ensureopen` `EnsureOpen`（M2 片5，仪式链端到端收口）：组合 `ResolveSession → WaitReady → WaitPages → 选页 → ActivatePage` 一次调用到位。选页策略——指定 `pageName` 精确匹配（重名报 `NeedPageSelectionError{duplicate}`）、单页直取、多页未指定则探当前页（`getCurrentSchematicPageInfo`）命中即复用、探不到回 `NeedPageSelectionError{ambiguous}` 交由上层反问用户而非瞎猜；`annotateBoards` 只读补标所属原理图/板名（失败静默跳过）。stale 会话（`SESSION_NOT_FOUND`/closed）经 `isStaleSessionErr` 识别后 `DropSession` 重走一次。`NeedPageSelectionError` 是反问信号非硬失败，文案刻意避开 session/not found/closed 关键词以免误触发重试。
+- `internal/ensureopen` 集成测试（片5）：全链假 CLI 状态机（按 `--code` 分派 getReadyState / getAllSchematicPagesInfo / getAllSchematicsInfo / getCurrentSchematicPageInfo / openDocument / waitForDocumentReady）覆盖单页直取、按名命中、名不存在、多页歧义反问、重名、探当前页复用、stale 会话重试、复用 user 会话不重复 open 等完整调用序列，固化仪式链时序与前置闸喂足（origin=user alive + ready 后非空页）。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。

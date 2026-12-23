@@ -4,7 +4,8 @@
 // 报 DOCUMENT_NOT_ACTIVE——跳过任一道都会静默拿到空结果。本包把这套时序收敛成一个入口。
 //
 // M2 仪式底座逐步落地：resolveSession 会话复用/新建（片1）· WaitReady 工程就绪轮询（片2）·
-// ListPages/ActivatePage 图页激活（片3）· WaitPages 枚举水合轮询（片4）；端到端集成与页选择策略在后续片补齐。
+// ListPages/ActivatePage 图页激活（片3）· WaitPages 枚举水合轮询（片4）·
+// EnsureOpen 端到端仪式链组合 + 选页策略（片5，M2 收口）。
 package ensureopen
 
 import (
@@ -226,6 +227,150 @@ func (m *Manager) ActivatePage(ctx context.Context, sessionID, pageUUID string) 
 	// 尽力等就绪，但绝不因它挂起而阻断：短预算 + 失败忽略。
 	_ = m.cli.InvokeIntoWithTimeout(ctx, sessionID, jsWaitDocReady, docReadyBudget, nil)
 	return nil
+}
+
+// NeedPageSelectionError 不是硬失败，而是「选页不确定」的信号：上层工具据此转成反问用户，
+// 而不是从候选里瞎猜。Reason：ambiguous（多页且探不到当前页）| duplicate（指定名重名）。
+// 文案刻意不含 session/not found/closed 关键词，避免被 isStaleSessionErr 误判触发无谓重试。
+type NeedPageSelectionError struct {
+	Pages  []Page
+	Reason string
+	Asked  string
+}
+
+func (e *NeedPageSelectionError) Error() string {
+	if e.Reason == "duplicate" {
+		return fmt.Sprintf("图页名 %q 有多个同名候选，需指定所属板/原理图", e.Asked)
+	}
+	return fmt.Sprintf("工程有 %d 张图页且无法确定当前页，需用户选择", len(e.Pages))
+}
+
+// jsCurrentPage best-effort 探测编辑器当前激活的原理图页（getCurrentSchematicPageInfo 属 BETA，
+// 签名未经真机逐字段钉定）——拿不到/报错一律降级，绝不盲信。
+const jsCurrentPage = `const p = await eda.dmt_Schematic.getCurrentSchematicPageInfo(); return p ? {uuid: p.uuid, name: p.name} : null`
+
+// jsSchematicsInfo 是「所属原理图/板」标注数据源（BETA，每项带 parentBoardName + 嵌套 page[]）。
+const jsSchematicsInfo = `return await eda.dmt_Schematic.getAllSchematicsInfo()`
+
+// probeCurrentPage 返回当前激活图页 uuid；任何不确定都回 ok=false。
+func (m *Manager) probeCurrentPage(ctx context.Context, sessionID string) (string, bool) {
+	var cur Page
+	if err := m.cli.InvokeInto(ctx, sessionID, jsCurrentPage, &cur); err != nil {
+		return "", false
+	}
+	if strings.TrimSpace(cur.UUID) == "" {
+		return "", false
+	}
+	return cur.UUID, true
+}
+
+// annotateBoards 尽力给每页补「所属原理图/板」名，让多页反问候选可读；纯只读、失败静默跳过，
+// 绝不改变选页结果。
+func (m *Manager) annotateBoards(ctx context.Context, sessionID string, pages []Page) {
+	var items []struct {
+		Name            string `json:"name"`
+		ParentBoardName string `json:"parentBoardName"`
+		Page            []struct {
+			UUID string `json:"uuid"`
+		} `json:"page"`
+	}
+	if err := m.cli.InvokeInto(ctx, sessionID, jsSchematicsInfo, &items); err != nil {
+		return
+	}
+	owner := make(map[string]int, len(pages))
+	for i, p := range pages {
+		owner[p.UUID] = i
+	}
+	for _, it := range items {
+		for _, pg := range it.Page {
+			if i, ok := owner[pg.UUID]; ok && pages[i].Schematic == "" {
+				pages[i].Schematic = it.Name
+				pages[i].Board = it.ParentBoardName
+			}
+		}
+	}
+}
+
+// selectPage 决定读哪张图页：
+//   - pageName 非空：精确名匹配；0 命中回「找不到」错（带现有名）、1 命中直选、多命中回 duplicate 反问信号；
+//   - pageName 为空：单页直选；多页先探当前激活页命中即选；仍定不下来回 ambiguous 反问信号（绝不硬取 pages[0]）。
+func (m *Manager) selectPage(ctx context.Context, sessionID, pageName string, pages []Page) (Page, error) {
+	if pageName != "" {
+		var matched []Page
+		for _, p := range pages {
+			if strings.EqualFold(p.Name, pageName) {
+				matched = append(matched, p)
+			}
+		}
+		switch len(matched) {
+		case 0:
+			names := make([]string, 0, len(pages))
+			for _, p := range pages {
+				names = append(names, p.Name)
+			}
+			return Page{}, fmt.Errorf("找不到图页 %q（现有: %v）", pageName, names)
+		case 1:
+			return matched[0], nil
+		default:
+			return Page{}, &NeedPageSelectionError{Pages: matched, Reason: "duplicate", Asked: pageName}
+		}
+	}
+	if len(pages) == 1 {
+		return pages[0], nil
+	}
+	if cur, ok := m.probeCurrentPage(ctx, sessionID); ok {
+		for _, p := range pages {
+			if strings.EqualFold(p.UUID, cur) {
+				return p, nil
+			}
+		}
+	}
+	return Page{}, &NeedPageSelectionError{Pages: pages, Reason: "ambiguous"}
+}
+
+// isStaleSessionErr：CLI 对死会话的报错文案未穷举，按保守关键词命中重试。
+func isStaleSessionErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "session") || strings.Contains(msg, "not found") || strings.Contains(msg, "closed")
+}
+
+// ensureOpenOnce 走单趟完整仪式：ResolveSession → WaitReady → WaitPages → 选页 → ActivatePage。
+func (m *Manager) ensureOpenOnce(ctx context.Context, projectPath, pageName string) (string, Page, []Page, error) {
+	session, err := m.ResolveSession(ctx, projectPath)
+	if err != nil {
+		return "", Page{}, nil, err
+	}
+	if err := m.WaitReady(ctx, session); err != nil {
+		return "", Page{}, nil, err
+	}
+	pages, err := m.WaitPages(ctx, session)
+	if err != nil {
+		return session, Page{}, nil, err
+	}
+	m.annotateBoards(ctx, session, pages)
+	page, err := m.selectPage(ctx, session, pageName, pages)
+	if err != nil {
+		return session, Page{}, pages, err
+	}
+	if err := m.ActivatePage(ctx, session, page.UUID); err != nil {
+		return session, page, pages, err
+	}
+	return session, page, pages, nil
+}
+
+// EnsureOpen 是读侧统一入口：确立一个「已打开且激活目标图页」的会话，返回 sessionId 与选中页。
+// 对「会话中途失效」重试一次（用户可能在两轮工具调用之间关了工程窗口）。选页不确定时回
+// *NeedPageSelectionError（携候选 Pages），由上层转成反问用户，而非瞎猜。
+func (m *Manager) EnsureOpen(ctx context.Context, projectPath, pageName string) (string, Page, []Page, error) {
+	session, page, pages, err := m.ensureOpenOnce(ctx, projectPath, pageName)
+	if err != nil && isStaleSessionErr(err) {
+		m.DropSession(session)
+		session, page, pages, err = m.ensureOpenOnce(ctx, projectPath, pageName)
+	}
+	return session, page, pages, err
 }
 
 // DropSession 从缓存剔除一个已失效的 sessionId（供后续「会话中途被关」的重试路径复用）。
