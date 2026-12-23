@@ -79,6 +79,16 @@ type Client struct {
 	installations []Install
 }
 
+// NewClient 用给定可执行文件与 Runner 直接构造 Client，绕过 Locate 的自动探测。
+// 供两类场景使用：单测注入假 Runner 脱离真 EDA 断言（ensureopen 等上层复用），
+// 以及调用方自带进程执行策略。run 为空则回落到真实 exec。
+func NewClient(exe string, run Runner) *Client {
+	if run == nil {
+		run = realRun
+	}
+	return &Client{exe: exe, run: run}
+}
+
 // Locate 按 env → 常见安装路径 → PATH 的顺序定位 EDA CLI 可执行文件。
 // env 显式指定且有效即视为用户已选定，直接返回；否则收集所有已装版本，
 // 取优先级最高者为主，同时保留全部候选用于双版消歧。未找到返回可读错误。
@@ -454,6 +464,29 @@ func (c *Client) Sessions(ctx context.Context) ([]Session, error) {
 	var out []Session
 	err = json.Unmarshal(v, &out)
 	return out, err
+}
+
+// Open 打开一个 .eprj2 工程（open --path）并返回 sessionId。
+// 注意：sessionId 只代表窗口/session 已建立，工程内容仍在异步加载；此时直接读会拿到
+// 空清单/未就绪。真正的「可读」须再经就绪轮询与图页激活仪式（见 internal/ensureopen）。
+func (c *Client) Open(ctx context.Context, path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", fmt.Errorf("open 需要工程路径")
+	}
+	v, err := c.call(ctx, "open", "--path", filepath.ToSlash(path))
+	if err != nil {
+		return "", err
+	}
+	var o struct {
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(v, &o); err != nil {
+		return "", fmt.Errorf("open 返回解析失败: %w", err)
+	}
+	if strings.TrimSpace(o.SessionID) == "" {
+		return "", fmt.Errorf("open 未返回 sessionId: %.200s", v)
+	}
+	return o.SessionID, nil
 }
 
 // ===== 小工具 =====

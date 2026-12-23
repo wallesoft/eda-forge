@@ -18,6 +18,9 @@
 - `internal/edacli` sch.netlist 下钻（M1 片5）：`Netlist` 三态——无 net/designator 回结构自检（顶层键/器件数/pin 总数）、`net` 回该网络的 pin 清单（截样 ≤300）、`designator` 回该器件 props + 各 pin→网络连接；统一自描述体 `NetlistResult`（按 `Mode` 取字段）。net/designator **走 `--args` 结构化通道**（代码内读 `__CLI__.args`）而非拼进 JS 字面量，从根上免掉注入面；不回原样网表（token 红线）。
 - `cmd/edaforge netlist`：`--net 名`/`--designator 位号`/`--session ID`/`--latest`（默认开）/`-json`；分态打印自检摘要、网络 pin 清单或器件连接表（键升序保证可复现）。
 - `internal/edacli` 单元测试：版本比较、发行版判定、`--help` 探针、doctor 连通/未连通/进程失败、`EXECUTION_ERROR` 与 `ok=false` 可读错误、env 定位与无效回退、invoke 入参形状/超时收敛/`--args` 校验/大小代码通道切换与临时文件清理/`InvokeInto` 反序列化/`Sessions` 解析、snapshot 解析/空 session 护栏/空工程/`EXECUTION_ERROR` 可读回传、summarize 解析/空 session 护栏/`EXECUTION_ERROR` 可读回传/`EnforceBudget` 器件与网络截断/`NetList` 排序、netlist 三态（overview/net/component）解析/位号查无回错/空 session 护栏/`EXECUTION_ERROR` 可读回传/`--args` 结构化传参断言。
+- `internal/edacli` `Open` / `NewClient`（M2 片1）：`Open` 封 `open --path`→sessionId（注明仅代表会话建立、内容仍在异步加载）；`NewClient(exe, run)` 作显式注入接缝（单测喂假 Runner / 调用方自带进程策略）。
+- `internal/ensureopen` resolveSession（M2 片1，仪式底座第一步）：`Manager` 带会话复用缓存；空 `projectPath` 走「解读用户当前 GUI 工程」——取 `origin=user` 且 `alive` 的会话（次选 Path 未知的存活会话），只读不代开，找不到回可读错引导；带路径先校验文件存在 + 归一化匹配复用，无匹配才 `Open` 新建并入缓存；`DropSession` 供后续失效重试；`normPath` 统一盘符/大小写/斜杠形态。
+- `internal/ensureopen` 单元测试：复用用户 GUI 会话 / 按路径命中复用不重复 open / 无匹配走 open 新建并带 `--path` / 无存活用户会话报可读错且不误 open / 不存在路径先于起进程拦截（零调用）——经 `edacli.NewClient` 注入假 Runner 脱离真 EDA。
 
 ### Fixed
 - `.gitignore`：`eda-forge`/`edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
