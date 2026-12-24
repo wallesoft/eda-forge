@@ -92,6 +92,8 @@ type Store interface {
 	AddReservation(ctx context.Context, r Reservation) (int64, error)
 	// SetReservationState 按 ID 更新状态（非法状态返回错误）。
 	SetReservationState(ctx context.Context, id int64, state ResState) error
+	// GetReservation 按 ID 取一条预约；第二个返回值为 false 表示不存在（状态机据以校验当前态）。
+	GetReservation(ctx context.Context, id int64) (Reservation, bool, error)
 	// ListReservations 按原理图筛选（schematicRef 为空则返回全部）；按 ID 升序。
 	ListReservations(ctx context.Context, schematicRef string) ([]Reservation, error)
 }

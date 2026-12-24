@@ -84,6 +84,18 @@ func (m *MemStore) SetReservationState(_ context.Context, id int64, state ResSta
 	return ErrNotFound
 }
 
+// GetReservation 按 ID 线性查找预约（内存参照规模小，直接扫描；返回副本）。
+func (m *MemStore) GetReservation(_ context.Context, id int64) (Reservation, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, r := range m.reservations {
+		if r.ID == id {
+			return r, true, nil
+		}
+	}
+	return Reservation{}, false, nil
+}
+
 // ListReservations 按原理图筛选（空=全部），按 ID 升序返回副本（防外部改内部切片）。
 func (m *MemStore) ListReservations(_ context.Context, schematicRef string) ([]Reservation, error) {
 	m.mu.RLock()

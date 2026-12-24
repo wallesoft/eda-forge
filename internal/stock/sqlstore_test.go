@@ -227,3 +227,38 @@ func TestSQLStoreSetReservationState(t *testing.T) {
 		t.Errorf("非法状态应拒, got=%v", err)
 	}
 }
+
+func TestSQLStoreGetReservationScansRow(t *testing.T) {
+	s := NewSQLStore(newFakeDB(t))
+	defer s.Close()
+	current.rowsFor = func(string) ([]string, [][]driver.Value) {
+		return []string{"id", "project_id", "schematic_ref", "ccode", "qty", "state"},
+			[][]driver.Value{{int64(5), int64(7), "schA", "C1", int64(2), "reserved"}}
+	}
+	r, ok, err := s.GetReservation(context.Background(), 5)
+	if err != nil || !ok {
+		t.Fatalf("应命中: ok=%v err=%v", ok, err)
+	}
+	if r.ID != 5 || r.ProjectID != 7 || r.SchematicRef != "schA" || r.Ccode != "C1" || r.Qty != 2 || r.State != ResReserved {
+		t.Errorf("扫描错: %+v", r)
+	}
+	q := current.queries[0]
+	if !strings.Contains(q.query, "FROM reservations WHERE id") {
+		t.Errorf("查询语句错: %s", q.query)
+	}
+	if q.args[0] != driver.Value(int64(5)) {
+		t.Errorf("查询参数应为 id, got=%v", q.args[0])
+	}
+}
+
+func TestSQLStoreGetReservationNotFound(t *testing.T) {
+	s := NewSQLStore(newFakeDB(t))
+	defer s.Close()
+	current.rowsFor = func(string) ([]string, [][]driver.Value) {
+		return []string{"id", "project_id", "schematic_ref", "ccode", "qty", "state"}, nil
+	}
+	_, ok, err := s.GetReservation(context.Background(), 999)
+	if ok || err != nil {
+		t.Errorf("无行应 (false,nil), ok=%v err=%v", ok, err)
+	}
+}

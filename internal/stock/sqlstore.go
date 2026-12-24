@@ -112,6 +112,25 @@ func (s *SQLStore) SetReservationState(ctx context.Context, id int64, state ResS
 	return nil
 }
 
+// GetReservation 按 ID 取一条预约；无行返回 (Reservation,false,nil)。
+func (s *SQLStore) GetReservation(ctx context.Context, id int64) (Reservation, bool, error) {
+	var (
+		r     Reservation
+		state string
+	)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, project_id, schematic_ref, ccode, qty, state FROM reservations WHERE id = ?`, id).
+		Scan(&r.ID, &r.ProjectID, &r.SchematicRef, &r.Ccode, &r.Qty, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Reservation{}, false, nil
+	}
+	if err != nil {
+		return Reservation{}, false, err
+	}
+	r.State = ResState(state)
+	return r, true, nil
+}
+
 // ListReservations 按原理图筛选（空=全部），按 ID 升序。
 func (s *SQLStore) ListReservations(ctx context.Context, schematicRef string) ([]Reservation, error) {
 	q := `SELECT id, project_id, schematic_ref, ccode, qty, state FROM reservations`

@@ -118,3 +118,19 @@ func TestMemStoreSatisfiesContract(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMemStoreGetReservation(t *testing.T) {
+	m := NewMemStore()
+	ctx := context.Background()
+	id, _ := m.AddReservation(ctx, Reservation{ProjectID: 3, SchematicRef: "schA", Ccode: "C1", Qty: 4})
+	r, ok, err := m.GetReservation(ctx, id)
+	if err != nil || !ok {
+		t.Fatalf("应命中: ok=%v err=%v", ok, err)
+	}
+	if r.ID != id || r.ProjectID != 3 || r.Ccode != "C1" || r.Qty != 4 || r.State != ResReserved {
+		t.Errorf("返回错: %+v", r)
+	}
+	if _, ok, _ := m.GetReservation(ctx, 9999); ok {
+		t.Error("未命中应返回 false")
+	}
+}
