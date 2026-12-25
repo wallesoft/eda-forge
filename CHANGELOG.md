@@ -26,6 +26,7 @@
 - `SourceCapable` 能力闸：用 `doc api --class-name SCH_SourcePrimitiveComponent`（不需编辑器在跑）探是否下发 `update` 方法，判定能否走 Source 写快路径；`sourceCache *bool` 惰性缓存（指针区分「没探过」/「探过但不支持」，与 `Detect` 的 `--help` 分层同源）；任何探测失败保守回 false 让上层回落 canvas 兜底，保证零回归。
 - 单元测试：探到 update→true 且入参带 `--class-name`、无 update→false、进程错误/信封失败/裸文本/非 JSON/空 methods 均→false、缓存命中只探一次（true 与 false 皆缓存）。
 - `ensureopen` `ResolveSourceIdentity` 身份三元组解析（M3 片2）：复用 ResolveSession + WaitReady 底座、**不做图页激活**，一次 invoke 枚举 `getAllSchematicsInfo` + `getCurrentProjectInfo`（JS 侧轮询到水合）拿回 `{projectId, schematicName, pageName}`。选页纪律对齐 EnsureOpen：指定名精确命中（大小写不敏感）、唯一页直选、找不到回可读错、跨原理图同名回 duplicate、多页未指定回 ambiguous 反问信号（`*NeedPageSelectionError`，绝不静默取首张）；死会话重试一次但选页反问不重试。新增 8 测（含免激活链路无 `openDocument` 实证）。
+- `ensureopen` `BatchModifySource` 写侧快路径（M3 片3）：先解身份三元组再一次 invoke 逐 op 跑 `get(designator)→取 primitiveId→update(primitiveId,properties)→get 回读校验`。本机大陆版两条硬事实驱动的设计（真机定档）：无可用 persist 屏障→用写后同源 get 回读替代；update 强制 primitiveId（designator 只 get 侧认）→必先 get 拿 id。身份三元组经 `%q` 注入（枚举后受信）、operations 走 `--args` 结构化通道（免拼进 JS 字面量免注入）；结果聚合成 `ModifySummary{results,total,modified,failed,path:"source"}`，单 op 失败只记该条不影响其余。新增 3 测（接线：ops 只进 --args 不进 --code、身份注入 --code、Path=source、verified 回读解析、免 openDocument；空 ops 零进程；身份前置失败不发写）。
 
 ### M4 · BOM → 库存联动 reserve（`internal/stock` + `internal/reserve`）
 - mini 库存参照：`Store` 可换后端契约 + `MemStore`（纯 Go 内存、并发安全）/ `SQLStore`（基于 `database/sql`、不绑定具体驱动）+ 规范 SQLite DDL；仓体保持零第三方依赖。
