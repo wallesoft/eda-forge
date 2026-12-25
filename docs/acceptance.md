@@ -29,7 +29,7 @@
 | V11 | 红冲回退（Reverse） | committed→reversed 时把出库量补回总库存，走完一圈精确还原、账平 | `TestCommitReleaseReverseAccounting` | 🔧 同上；完整版的格子回填 / 入库流水未纳入参照 |
 | V12 | re-extract 幂等 | 同图重抽不双记账（改量收敛、删料归还、不动手工/已实扣行） | — | ⏳ 路线图未移植 |
 | V13 | 未归组迁移 | 图从未归组归入正式项目，只重挂归属、冻结总量不变 | — | ⏳ 路线图未移植 |
-| V14 | 工程快照 / 恢复 | `.eprj3`/`.eprj2` 快照落盘（附 SHA-256 完整性校验）→ CLI `open --path` 恢复到编辑器 | `internal/snapshot` `Save`/`Verify`（`TestSaveAndVerifyRoundtrip` / `TestVerifyTampered` 等 8 测）；`restore` 接 CLI open + 真机往返待移 | 🔧 快照归档已落，恢复/真机往返待 |
+| V14 | 工程快照 / 恢复 | `.eprj3`/`.eprj2` 快照落盘（附 SHA-256 完整性校验）→ CLI `open --path` 恢复到编辑器 | `internal/snapshot` `Save`/`Verify`/`Restore`（`TestSaveAndVerifyRoundtrip` / `TestVerifyTampered` / `TestRestoreHappyOpensByPath` 等 11 测）；仅剩副本上真机往返端到端 | 🔧 快照+恢复代码已落，真机往返待 |
 | V15 | 跨平台测试可跑 | CI 在 Linux + Windows `go build/vet/test` 全绿（脱真 EDA，走假桩） | `.github/workflows/ci.yml`（矩阵，Linux 带 `-race`）+ `.gitattributes`（`eol=lf`） | ✅ |
 | V16 | ≥3 可运行案例 | 本文 §2 四个案例在公开仓 `go test` 一键复现 | 见 §2 | ✅ |
 | V17 | 脱敏达标 | clone 后不访问任何私有服务即 `build + test` 全绿；仓内无 config / db / key / 私有路径泄漏 | 见 §3 自查 | ✅ |
@@ -71,14 +71,14 @@ go test ./internal/ensureopen -run TestFullPipelineEnsureOpenToReserve -v
 **预期**：一台假 CLI 同时喂 ensureOpen 完整仪式序列与 BOM 提取，串起跨包接线；断言分诊合计（需求/可占/需购 = 6/4/2）、冻结只增 Frozen 不动 Stock、预约按激活图页归组且状态 reserved、`getNetlist` 晚于 `openDocument` 的时序。
 **对应**：V3 + V7 + V8 + V9 端到端。
 
-### TC5 · 工程快照归档与完整性校验（离线可复现）
+### TC5 · 工程快照归档→校验→恢复（离线可复现）
 ```bash
 go test ./internal/snapshot -v
 ```
-**预期**：`t.TempDir` 造 `.eprj2` 源→`Save` 单文件归档（名 `原名_标签_时间戳.ext`）并回 SHA-256；`Verify` 重算比对通过、篡改后检出 false；错扩展/目录/缺失/空参前置拦截；标签含路径分隔符被净化不越界。
-**对应**：V14（快照侧）。
+**预期**：`t.TempDir` 造 `.eprj2` 源→`Save` 单文件归档（名 `原名_标签_时间戳.ext`）并回 SHA-256；`Verify` 重算比对通过、篡改后检出 false；`Restore` 经注入的假 Runner 断言 `open --path <ToSlash 绝对路径>` 恰好一次并回 sessionId。错扩展/目录/缺失/空参/nil 客户端均前置拦截零进程；标签含路径分隔符被净化不越界。
+**对应**：V14（快照归档 + 恢复代码）。
 
-> 一键跑全部（含五包 130 用例）：`go test ./...`。
+> 一键跑全部（含五包 133 用例）：`go test ./...`。
 
 ---
 
