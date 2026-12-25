@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -77,6 +78,10 @@ type Client struct {
 	exe           string
 	run           Runner
 	installations []Install
+	// sourceCache：SCH_Source* 源数据写 API 能力闸的惰性缓存（doc api 不需编辑器在跑，
+	// 一次算好复用；指针区分「没探过」与「探过但不支持」，测试新建实例即天然重置）。
+	sourceMu    sync.Mutex
+	sourceCache *bool
 }
 
 // NewClient 用给定可执行文件与 Runner 直接构造 Client，绕过 Locate 的自动探测。
@@ -440,6 +445,57 @@ func (c *Client) InvokeWithArgs(ctx context.Context, sessionID, code string, arg
 	}
 	argv = append(argv, "--code-file", path)
 	return c.callWith(ctx, outer, argv...)
+}
+
+// ===== Source API 能力闸（写侧 batchModify 迁移快路径的门）=====
+
+// sourceProbeClass 是能力闸探测的目标类：源数据元件写 API。
+const sourceProbeClass = "SCH_SourcePrimitiveComponent"
+
+// SourceCapable 判定当前 EDA 是否暴露 SCH_Source* 源数据写 API（写侧批量改属性迁移
+// 快路径的能力闸）。用 doc api（不需编辑器在跑）探 sourceProbeClass 是否下发 update
+// 方法，一次结果惰性缓存（sourceCache *bool 指针区分「没探过」与「探过但不支持」，
+// 与 Detect 的 --help 分层同源）。不支持（旧版 / 裁剪版）则上层回落 canvas 现路径，
+// 保证零回归。
+func (c *Client) SourceCapable(ctx context.Context) bool {
+	c.sourceMu.Lock()
+	if c.sourceCache != nil {
+		out := *c.sourceCache
+		c.sourceMu.Unlock()
+		return out
+	}
+	c.sourceMu.Unlock()
+
+	v := c.probeSourceCapable(ctx)
+	c.sourceMu.Lock()
+	cp := v
+	c.sourceCache = &cp
+	c.sourceMu.Unlock()
+	return v
+}
+
+// probeSourceCapable 跑一次 doc api 探测：sourceProbeClass 有 update 方法即视为可用。
+// 任何失败（进程错误 / EXECUTION_ERROR / 非 JSON / 无 methods）都保守回 false——
+// 能力闸宁可不命中走兜底，也不误判走未验证的快路径。
+func (c *Client) probeSourceCapable(ctx context.Context) bool {
+	v, err := c.call(ctx, "doc", "api", "--class-name", sourceProbeClass)
+	if err != nil {
+		return false
+	}
+	var d struct {
+		Methods []struct {
+			Name string `json:"name"`
+		} `json:"methods"`
+	}
+	if json.Unmarshal(v, &d) != nil {
+		return false
+	}
+	for _, m := range d.Methods {
+		if m.Name == "update" {
+			return true
+		}
+	}
+	return false
 }
 
 // ===== 会话 =====
