@@ -22,9 +22,10 @@
 - 就绪 / 加载坑工程化兜底：`waitForDocumentReady` 在已激活页永不返回 → 独立 5s 短预算、无论成败降级放行不挂死；ready 后图页清单晚到用轮询水合证实；stale 会话识别后重走一次。
 - 集成测试（全链假 CLI 状态机）固化完整仪式时序与前置闸（`origin=user` alive 会话 + ready 后非空页）。
 
-### M3 · 写侧 sch.batchModify（`internal/edacli`，进行中）
+### M3 · 写侧 sch.batchModify（`internal/edacli` + `internal/ensureopen`，进行中）
 - `SourceCapable` 能力闸：用 `doc api --class-name SCH_SourcePrimitiveComponent`（不需编辑器在跑）探是否下发 `update` 方法，判定能否走 Source 写快路径；`sourceCache *bool` 惰性缓存（指针区分「没探过」/「探过但不支持」，与 `Detect` 的 `--help` 分层同源）；任何探测失败保守回 false 让上层回落 canvas 兜底，保证零回归。
 - 单元测试：探到 update→true 且入参带 `--class-name`、无 update→false、进程错误/信封失败/裸文本/非 JSON/空 methods 均→false、缓存命中只探一次（true 与 false 皆缓存）。
+- `ensureopen` `ResolveSourceIdentity` 身份三元组解析（M3 片2）：复用 ResolveSession + WaitReady 底座、**不做图页激活**，一次 invoke 枚举 `getAllSchematicsInfo` + `getCurrentProjectInfo`（JS 侧轮询到水合）拿回 `{projectId, schematicName, pageName}`。选页纪律对齐 EnsureOpen：指定名精确命中（大小写不敏感）、唯一页直选、找不到回可读错、跨原理图同名回 duplicate、多页未指定回 ambiguous 反问信号（`*NeedPageSelectionError`，绝不静默取首张）；死会话重试一次但选页反问不重试。新增 8 测（含免激活链路无 `openDocument` 实证）。
 
 ### M4 · BOM → 库存联动 reserve（`internal/stock` + `internal/reserve`）
 - mini 库存参照：`Store` 可换后端契约 + `MemStore`（纯 Go 内存、并发安全）/ `SQLStore`（基于 `database/sql`、不绑定具体驱动）+ 规范 SQLite DDL；仓体保持零第三方依赖。

@@ -11,6 +11,7 @@ package ensureopen
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -371,6 +372,122 @@ func (m *Manager) EnsureOpen(ctx context.Context, projectPath, pageName string) 
 		session, page, pages, err = m.ensureOpenOnce(ctx, projectPath, pageName)
 	}
 	return session, page, pages, err
+}
+
+// ===== Source 身份三元组解析（M3 写侧快路径寻址，免图页激活）=====
+
+// Identity 是 Source 快路径的寻址三元组。与 canvas（SCH_Primitive*）路线的本质区别：
+// Source 按 {projectId, schematicName, pageName} 身份寻址，不依赖当前激活图页，
+// 故读/写可跳过 EnsureOpen 的「图页激活闸」，绕开 waitForDocumentReady 永不返回与多页激活竞态。
+type Identity struct {
+	ProjectID     string `json:"projectId"`
+	SchematicName string `json:"schematicName"`
+	PageName      string `json:"pageName"`
+}
+
+// identityPollTimeout：原理图枚举水合轮询的 invoke 外闸。真机 ready 早于枚举水合，
+// JS 侧最多轮询 15×1s，外闸给足 25s（< edacli.CallTimeout 单次 50s）。
+const identityPollTimeout = 25 * time.Second
+
+// jsSourceIdentity 一次 invoke 拿回 projectId + 全部原理图（含图页名与所属板），
+// JS 侧轮询到枚举非空再返回（ready 与枚举水合是两个异步事件）。只读，不激活。
+const jsSourceIdentity = `const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let schs = [];
+for (let i = 0; i < 15; i++) { schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || []; if (schs.length) break; await sleep(1000); }
+const pid = (await eda.dmt_Project.getCurrentProjectInfo()).uuid;
+return { projectId: pid, schematics: schs.map(s => ({ name: s.name, board: s.parentBoardName || '', pages: (s.page || []).map(p => p.name) })) };`
+
+type sourceSchematic struct {
+	ProjectID  string `json:"projectId"`
+	Schematics []struct {
+		Name  string   `json:"name"`
+		Board string   `json:"board"`
+		Pages []string `json:"pages"`
+	} `json:"schematics"`
+}
+
+// schRef 一个 (原理图, 板, 图页) 候选，供选页与反问标注。
+type schRef struct{ sch, board, page string }
+
+// ResolveSourceIdentity 解析 Source 身份三元组（复用 ResolveSession + WaitReady 底座，
+// **不做图页激活**）。选页纪律对齐 EnsureOpen 但省去当前页探测（Source 无关激活页）：
+// pageName 缺省时仅唯一页才自动选，多页/同名歧义回 *NeedPageSelectionError 让上层反问用户，
+// 绝不静默落到第一张。对死会话（中途被关）重试一次。
+func (m *Manager) ResolveSourceIdentity(ctx context.Context, projectPath, pageName string) (string, Identity, error) {
+	session, id, err := m.resolveSourceIdentityOnce(ctx, projectPath, pageName)
+	if err != nil && isStaleSessionErr(err) && !isPageSelectionErr(err) {
+		m.DropSession(session)
+		session, id, err = m.resolveSourceIdentityOnce(ctx, projectPath, pageName)
+	}
+	return session, id, err
+}
+
+func (m *Manager) resolveSourceIdentityOnce(ctx context.Context, projectPath, pageName string) (string, Identity, error) {
+	session, err := m.ResolveSession(ctx, projectPath)
+	if err != nil {
+		return "", Identity{}, err
+	}
+	if err := m.WaitReady(ctx, session); err != nil {
+		return session, Identity{}, err
+	}
+	var raw sourceSchematic
+	if err := m.cli.InvokeIntoWithTimeout(ctx, session, jsSourceIdentity, int(identityPollTimeout/time.Millisecond), &raw); err != nil {
+		return session, Identity{}, fmt.Errorf("解析源身份失败: %w", err)
+	}
+	if raw.ProjectID == "" || len(raw.Schematics) == 0 {
+		return session, Identity{}, fmt.Errorf("工程没有可用的原理图源数据（未加载或为空工程）")
+	}
+	var all []schRef
+	for _, s := range raw.Schematics {
+		for _, p := range s.Pages {
+			all = append(all, schRef{s.Name, s.Board, p})
+		}
+	}
+	if len(all) == 0 {
+		return session, Identity{}, fmt.Errorf("原理图没有图页")
+	}
+	var pick schRef
+	if pageName != "" {
+		var matched []schRef
+		for _, r := range all {
+			if strings.EqualFold(r.page, pageName) {
+				matched = append(matched, r)
+			}
+		}
+		switch len(matched) {
+		case 0:
+			names := make([]string, 0, len(all))
+			for _, r := range all {
+				names = append(names, r.page)
+			}
+			return session, Identity{}, fmt.Errorf("找不到图页 %q（现有: %v）", pageName, names)
+		case 1:
+			pick = matched[0]
+		default:
+			return session, Identity{}, &NeedPageSelectionError{Pages: refsToPages(matched), Reason: "duplicate", Asked: pageName}
+		}
+	} else if len(all) == 1 {
+		pick = all[0]
+	} else {
+		return session, Identity{}, &NeedPageSelectionError{Pages: refsToPages(all), Reason: "ambiguous"}
+	}
+	return session, Identity{ProjectID: raw.ProjectID, SchematicName: pick.sch, PageName: pick.page}, nil
+}
+
+// refsToPages 把 Source 选页候选转成 NeedPageSelectionError 的 Page 形态（复用反问输出；
+// uuid 对 Source 无意义，留空）。
+func refsToPages(rs []schRef) []Page {
+	out := make([]Page, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, Page{Name: r.page, Schematic: r.sch, Board: r.board})
+	}
+	return out
+}
+
+// isPageSelectionErr：选页反问信号不该触发死会话重试（它不是会话失效）。
+func isPageSelectionErr(err error) bool {
+	var npe *NeedPageSelectionError
+	return errors.As(err, &npe)
 }
 
 // DropSession 从缓存剔除一个已失效的 sessionId（供后续「会话中途被关」的重试路径复用）。
