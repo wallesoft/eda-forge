@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
+	"github.com/wallesoft/eda-forge/internal/reserve"
+	"github.com/wallesoft/eda-forge/internal/stock"
 )
 
 // fullFake 是一台覆盖完整仪式链调用序列的假 CLI：session list / open / invoke（按 --code
@@ -19,6 +21,7 @@ type fullFake struct {
 	pages      string   // getAllSchematicPagesInfo 的 value JSON
 	schematics string   // getAllSchematicsInfo 的 value JSON；""=回错，令 annotateBoards 静默跳过
 	current    string   // getCurrentSchematicPageInfo 的 value；""=回 null（探不到当前页）
+	bom        string   // getNetlist（BOM 提取）返回的已聚合 BOM value；""=空清单
 	openOK     bool
 	waitOK     bool
 	calls      [][]string
@@ -38,6 +41,11 @@ func (f *fullFake) run(_ context.Context, exe string, args ...string) (string, s
 	case "invoke":
 		code := argVal(args, "--code")
 		switch {
+		case strings.Contains(code, "getNetlist"):
+			if f.bom == "" {
+				return `{"ok":true,"value":{"items":[],"itemCount":0,"codedCount":0}}`, "", nil
+			}
+			return `{"ok":true,"value":` + f.bom + `}`, "", nil
 		case strings.Contains(code, "getReadyState"):
 			s := f.readySeq[len(f.readySeq)-1]
 			if f.readyN < len(f.readySeq) {
@@ -255,5 +263,78 @@ func TestEnsureOpenWaitDegradeStillOk(t *testing.T) {
 	}
 	if indexOfCmdContains(f.calls, "waitForDocumentReady") < 0 {
 		t.Errorf("激活后应探一次 waitForDocumentReady")
+	}
+}
+
+// TestFullPipelineEnsureOpenToReserve 是 M6 的竖切全链旗舰测：一台假 CLI 同时喂
+// ensureOpen 完整仪式序列（session→ready→pages→activate）与 getNetlist（BOM 提取），
+// 串起「打开图纸 → 提取 BOM → 一键落库存预约」的跨包接线，验证被复用底座的
+// 调用序列一路贯通（假桩须补齐底座前置闸，勿只喂末端方法名）。
+func TestFullPipelineEnsureOpenToReserve(t *testing.T) {
+	ctx := context.Background()
+	const bomJSON = `{"items":[{"ccode":"C1","designators":["R1","R2"],"value":"10K","fp":"0402","qty":2},{"ccode":"C2","designators":["C3","C4","C5"],"value":"100nF","fp":"0402","qty":3},{"ccode":"","designators":["D1"],"value":"LED","fp":"","qty":1}],"itemCount":3,"codedCount":2,"truncated":false}`
+	f := &fullFake{
+		sessions: userSessions,
+		readySeq: []string{"ready"},
+		pages:    `[{"uuid":"u1@h","name":"P1"}]`,
+		bom:      bomJSON,
+		openOK:   true, waitOK: true,
+	}
+	client := edacli.NewClient("x", f.run)
+	m := New(client)
+	session, page, _, err := m.EnsureOpen(ctx, "", "")
+	if err != nil {
+		t.Fatalf("底座仪式链应贯通: %v", err)
+	}
+	// BOM 提取复用同一台假 CLI（getNetlist 分支）。
+	bom, err := client.Bom(ctx, session)
+	if err != nil {
+		t.Fatalf("BOM 提取应成功: %v", err)
+	}
+	if bom.ItemCount != 3 || bom.CodedCount != 2 {
+		t.Fatalf("bom itemCount=%d codedCount=%d", bom.ItemCount, bom.CodedCount)
+	}
+	// 库存参照：C1 充足、C2 缺 1、LED 未建档。
+	store := stock.NewMemStore()
+	for _, p := range []stock.Part{{Ccode: "C1", Stock: 5}, {Ccode: "C2", Stock: 2}} {
+		if err := store.UpsertPart(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := reserve.NewMachine(store).Reserve(ctx, bom, page.UUID, 7)
+	if err != nil {
+		t.Fatalf("一键 reserve 应成功: %v", err)
+	}
+	if res.Report.TotalDemand != 6 || res.Report.TotalOnHand != 4 || res.Report.TotalPurchase != 2 {
+		t.Errorf("分诊合计 demand=%d onHand=%d purchase=%d, want 6/4/2",
+			res.Report.TotalDemand, res.Report.TotalOnHand, res.Report.TotalPurchase)
+	}
+	if res.Report.FullyCovered() {
+		t.Errorf("C2 缺货 + LED 未建档，不应全覆盖")
+	}
+	if len(res.FrozenIDs) != 2 {
+		t.Errorf("应冻结 2 条 existing 预约, got=%d", len(res.FrozenIDs))
+	}
+	// 冻结只增 frozen，不动 stock。
+	c1, ok, err := store.GetPart(ctx, "C1")
+	if !ok || err != nil || c1.Stock != 5 || c1.Frozen != 2 {
+		t.Errorf("C1 应 stock=5 frozen=2, got %+v", c1)
+	}
+	// 预约按激活页归组。
+	list, err := store.ListReservations(ctx, page.UUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Errorf("按图 %q 应 2 条预约, got=%d", page.UUID, len(list))
+	}
+	for _, r := range list {
+		if r.State != stock.ResReserved {
+			t.Errorf("预约应 reserved, got %s", r.State)
+		}
+	}
+	// 时序：激活之后才提 BOM。
+	if indexOfCmdContains(f.calls, "getNetlist") < indexOfCmdContains(f.calls, "openDocument") {
+		t.Errorf("getNetlist 应在 openDocument 激活之后")
 	}
 }

@@ -1,0 +1,19 @@
+# 统一行尾为 LF：确保 gofmt / CI 在 Windows runner 上不会把 CRLF 误判为"未格式化"。
+# 这是 Linux + Windows 双平台 CI 跑绿的硬前提。
+* text=auto eol=lf
+
+# 二进制一律不转换。
+*.exe  binary
+*.dll  binary
+*.so   binary
+*.dylib binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.ico  binary
+*.pdf  binary
+*.gz   binary
+*.zip  binary
+*.tar  binary

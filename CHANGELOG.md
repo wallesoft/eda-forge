@@ -39,6 +39,9 @@
 - `internal/reserve` 状态机单元测试（M4 片4）：冻结占用与四类护栏（超可用/无码/未建档/qty≤0 均拒且零改动）/ 三态记账口径与全圈还原 / 非法与双重迁移幂等（重复 Commit 不二次抖库存）/ `FreezeReport` 正常与超量回滚不残留有效占用 / `failStore` 注入验证 Freeze 回退冻结、Commit 回补库存（无孤儿占用）。全量 99 测绿（edacli 40 + ensureopen 29 + stock 14 + reserve 16）。
 - `internal/reserve` `Machine.Reserve` 一键入口（M4 片5）：「画完图一键落库存预约」——把 `*edacli.Bom` 一次调用走完 `Triage`（分诊）+ `FreezeReport`（冻结 existing 行），返回 `ReserveResult{Report, FrozenIDs}`（报告含需购缺口，purchase 行不占库存只展示）。调用方只需给原理图归属（schematicRef）与可选项目（projectID，0=未归组走兑底）；空 BOM 回 ErrEmptyDemand、冻结中途失败由 FreezeReport 保证回滚后原样上抛。至此 M4 「bom.extract → 分诊 → 冻结 → 实扣 → 红冲」闭环全部打通。
 - `internal/reserve` 假桩端到端集成测（M4 片5）：`e2e_test.go` 用假 `edacli.Runner`（断言走 `invoke --code` 含 `getNetlist` 的 BOM 提取路径并回放已聚合的 BOM 信封）起链，验 Go 侧 `client.Bom → Reserve → Commit/Reverse/Release` 全接线：部分可用拆分（C1 全占、C2 缺 1 转购、无码 LED 整行采购）、冻结后总量不变只增冻结、预约按图归组且项目正确、实扣/红冲/释放全圈后两料回到初始且无孤儿 reserved；另测空 BOM 一键→ ErrEmptyDemand 且零预约零改动。诚实边界：EDA 内 JS 聚合逻辑属 edacli 单测（stub）覆盖，本测把 CLI 进程假桩为已聚合信封，验的是编排接线而非重跑 JS。全量 101 测绿（edacli 40 + ensureopen 29 + stock 14 + reserve 18）。
+- `.gitattributes`（M6 片1）：`* text=auto eol=lf` 统一源码行尾为 LF，并对 exe/dll/图片/压缩包等标注 binary 不转换。这是让 Windows runner 上 `gofmt -l` 不把 CRLF 全线误判为未格式化、CI 双平台真能跑绿的硬前提。
+- CI 加固（M6 片1）：矩阵新增 per-OS `test-cmd`——ubuntu-latest 跑 `go test -race -cover ./...`、windows-latest 跑 `go test -cover ./...`（race 需 CGO + C 编译器，只在 Linux 开以免 Windows 无 gcc 误红）；build/vet/gofmt 双平台保持。
+- `internal/ensureopen` 竖切全链集成测（M6 片1）：`fullFake` 补 `getNetlist` 分支后新增 `TestFullPipelineEnsureOpenToReserve`，一台假 CLI 同时喂 ensureOpen 完整仪式序列（session→ready→pages→activate）与 BOM 提取，串起「打开图纸 → 提取 BOM → 一键 Reserve」跨包接线，验分诊合计（6/4/2）、冻结只增 frozen 不动 stock、预约按激活页归组且 reserved、getNetlist 晚于 openDocument 的时序。全量 102 测绿（edacli 40 + ensureopen 30 + stock 14 + reserve 18）。
 
 
 
