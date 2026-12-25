@@ -1,8 +1,8 @@
 // Command edaforge 是 eda-forge 的自跑 CLI 入口（无模型也能跑，便于评审复现）。
 //
 // 当前进度：读侧 doctor/sessions/invoke/snapshot/summarize/netlist；归档 archive
-// （save 快照落盘 + verify 完整性 + restore 恢复到编辑器）。写侧 batchModify、
-// BOM→库存 reserve 库层已具备，CLI 接线见路线图。
+// （save/verify/restore）；写侧 batch-modify 批量改属性。BOM→库存 reserve 库层已
+// 具备，CLI 接线见路线图。
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
+	"github.com/wallesoft/eda-forge/internal/ensureopen"
 	"github.com/wallesoft/eda-forge/internal/snapshot"
 )
 
@@ -41,10 +42,12 @@ func usage() {
              edaforge archive save    [--dest DIR] [--label L] [-json] <eprj>
              edaforge archive verify  [--sha HEX] [-json] <snapshot>         # 缺 --sha 读同名 .json sidecar
              edaforge archive restore [-json] <snapshot>                     # 经 CLI open --path 恢复到编辑器
+  batch-modify 写侧批量改器件属性（Source 快路径 + canvas 兜底；需真 EDA）
+             edaforge batch-modify --project <eprj> [--page 名] --ops <ops.json> [-json]
+             ops.json = [{"designator":"R1","prop":"Value","newValue":"10k"}, ...]
   version    打印版本
 
 路线图（后续里程碑）:
-  batchModify 写侧批量改属性（库层已备，CLI 待接）
   reserve     BOM→库存预约（库层已备，CLI 待接）
 
 详见 README.md 与 CHANGELOG.md。话题 #嘉立创EDA AI生态热身赛`)
@@ -78,6 +81,8 @@ func main() {
 		os.Exit(runNetlist(os.Args[2:]))
 	case "archive":
 		os.Exit(runArchive(os.Args[2:]))
+	case "batch-modify":
+		os.Exit(runBatchModify(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "尚未实现: %q（见 CHANGELOG 路线图）\n", os.Args[1])
 		usage()
@@ -647,4 +652,79 @@ func readSidecar(snapshotPath string) (snapshot.Info, error) {
 		return info, fmt.Errorf("sidecar 缺 sha256")
 	}
 	return info, nil
+}
+
+// runBatchModify 写侧批量改器件属性：读 ops JSON → ensureopen.Manager.BatchModify
+// （Source 能力闸自动择路：支持走同源回读快路径，否则 canvas 兜底）。需真 EDA 运行。
+// 前置校验（缺 project/ops、读文件失败、JSON 非法、空 ops）均在定位 EDA 之前完成，零进程。
+func runBatchModify(args []string) int {
+	fs := flag.NewFlagSet("batch-modify", flag.ContinueOnError)
+	project := fs.String("project", "", "工程文件路径（.eprj2/.eprj3）")
+	page := fs.String("page", "", "图页名（多页消歧，可省）")
+	opsFile := fs.String("ops", "", "操作 JSON 文件：[{designator,prop,newValue}, ...]")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出修改摘要")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	if strings.TrimSpace(*project) == "" {
+		fmt.Fprintln(os.Stderr, "缺少 --project 工程路径")
+		return 1
+	}
+	if strings.TrimSpace(*opsFile) == "" {
+		fmt.Fprintln(os.Stderr, "缺少 --ops 操作文件")
+		return 1
+	}
+	b, err := os.ReadFile(*opsFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "读取 ops 失败:", err)
+		return 1
+	}
+	var ops []ensureopen.ModifyOp
+	if err := json.Unmarshal(b, &ops); err != nil {
+		fmt.Fprintln(os.Stderr, "解析 ops 失败（期望 [{designator,prop,newValue}]）:", err)
+		return 1
+	}
+	if len(ops) == 0 {
+		fmt.Fprintln(os.Stderr, "ops 为空：无待执行修改")
+		return 1
+	}
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+	m := ensureopen.New(client)
+	sum, err := m.BatchModify(ctx, *project, *page, ops)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "批量修改失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(sum)
+		if sum.Failed > 0 {
+			return 1
+		}
+		return 0
+	}
+	fmt.Printf("路径    : %s\n", sum.Path)
+	fmt.Printf("总计    : %d / 成功 %d / 失败 %d\n", sum.Total, sum.Modified, sum.Failed)
+	for _, r := range sum.Results {
+		status := "OK"
+		switch {
+		case !r.OK:
+			status = "FAIL"
+		case sum.Path == "source" && !r.Verified:
+			status = "OK?"
+		}
+		line := fmt.Sprintf("  [%-4s] %-6s %s = %s", status, orDash(r.Designator), orDash(r.Prop), r.NewValue)
+		if r.Error != "" {
+			line += "  ← " + r.Error
+		}
+		fmt.Println(line)
+	}
+	if sum.Failed > 0 {
+		return 1
+	}
+	return 0
 }
