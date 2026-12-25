@@ -93,7 +93,7 @@ push / PR 自动跑 **Linux + Windows** 双平台：`gofmt` / `go build` / `go v
 - 🔬实验性（opt-in）：`sch.batchModify`、`lib.upsert`、`pcb.probe/drc`。
 
 ## 路线图 / 边界 / 许可
-- 路线图见 `CHANGELOG.md` 与 `docs/`。
+- 路线图见 `CHANGELOG.md`；目标验收表与可运行案例见 [`docs/acceptance.md`](docs/acceptance.md)。
 - 边界：危险/写命令面须用户明示；库存侧开源版为仓内精简参照，生产可换真后端。
 - License：Apache-2.0（见 `LICENSE`）。
 
