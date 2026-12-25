@@ -10,7 +10,7 @@
 ## 它能做什么（30 秒）
 - **读**：工程快照 / 原理图摘要 / 网表下钻 / BOM 提取（进程内裁剪，真板不炸 token）
 - **写**：画完图一键把 BOM 落成库存预约（分诊 existing/purchase → 冻结 → 实扣 → 红冲）
-- **存**：`.eprj2` 快照归档 / CLI 一条命令恢复到编辑器
+- **存**：`.eprj3` / `.eprj2` 快照归档（附 SHA-256 完整性校验）/ CLI 一条命令恢复到编辑器
 - **测**：假 CLI 桩，无需真 EDA 也能跑全量测试
 
 ## 与官方 easyeda-cli-skill 的关系与差异
@@ -26,6 +26,9 @@
 | 业务纵深 | 止于驱动 EDA | BOM→本地库存分诊→冻结→实扣→红冲 闭环 |
 
 > 致谢：本项目参考了官方 [`easyeda/easyeda-cli-skill`](https://github.com/easyeda/easyeda-cli-skill)（Apache-2.0）的 CLI 用法与检测思路。
+
+## 选题对标（工具生态赛道 #9）
+本作品对标赛事灵感库「工具生态赛道」第 9 项——**事务级 MCP/SDK 底座 + 语义图按需切片 + 快照/回滚护栏**，并在其上串起 BOM→库存联动闭环。逐条命中映射、六条「不予立项」红线自检与**真机接入实证计划**详见 [`docs/topic-alignment.md`](docs/topic-alignment.md)。
 
 ## 复现指南（评审照做即可）
 

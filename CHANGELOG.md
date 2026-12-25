@@ -45,6 +45,7 @@
 - 竖切全链集成测 `TestFullPipelineEnsureOpenToReserve`：一台假 CLI 串「打开图纸 → 提取 BOM → 一键 Reserve」跨包接线，覆盖被复用底座调用序列。
 - README 扩写「复现指南」（前置 / EDA 定位 / 构建自检 / 无 EDA 全量测试 / 真 EDA 读侧命令与预期 / 写侧库 API）。
 - 新增 `docs/acceptance.md`：V1–V19 目标验收表（脱敏、逐行映射真实 `go test` 证据、诚实标态）。
+- 新增 `docs/topic-alignment.md` 选题对标：声明工具生态赛道归属、逐条对标官方 #9（事务级 MCP/SDK 底座）、六条「不予立项」红线自检、真机接入实证计划；README 加对标指针与 `.eprj3` 口径；acceptance V14 刷新为「快照已落/恢复待」、补 TC5 快照例、总数 102→130。
 - 交付时全量 **102 测绿**（edacli 40 + ensureopen 30 + stock 14 + reserve 18；后续 M3/M5 续增，现总数见本文首）。
 
 ### Fixed
