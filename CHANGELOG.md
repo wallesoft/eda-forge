@@ -40,6 +40,7 @@
 - `snapshot.Verify`：重算快照 SHA-256 与期望值比对（归档/传输完整性核对）；`sanitizeFilename` 将标签压成文件名安全片段（保留字母数字/`-`/`_`/中文，路径分隔符与空格转下划线，防标签污染名或穿越）。
 - 新增 8 测（往返一致 + SHA-256 与独立算法比对、篡改检出、错扩展/目录/缺失/空参拦截、标签防路径穿越）。
 - `snapshot.Restore`（M5 片2）：与 Save 对称的恢复侧——用官方 CLI `open --path` 把快照文件在编辑器打开并回新会话 id（`RestoreInfo{sessionId,projectPath}`）。纯前置校验（空参/不存在/目录/非 .eprj2·.eprj3）零进程；真打开经传入的 `*edacli.Client`（可注假 Runner，脱真 EDA 亦测命令构造与 sessionId 解析）。新增 3 测（7 子例：happy 断言 `open --path <ToSlash 绝对路径>` 恰好一次；空/缺/目录/错扩展/nil 客户端均零进程拦截；open 失败/无 sessionId 包「恢复打开失败」）。
+- CLI `archive save / verify / restore`（M5 片3）：把快照库能力接成「一条命令」（补齐 222/223 验收，命令面 `cmd/edaforge`）。`save` 调 `snapshot.Save` 并同目录写 `<快照>.json` sidecar（存 Info）；`verify` 缺 `--sha` 时自动读 sidecar 核对，命中退 0 / 不匹退 1；`restore` 经 `edacli.Locate` + `snapshot.Restore` 在编辑器打开。save/verify 纯文件操作，已用构建出的二进制在临时 `.eprj2` 上实跑端到端（归档→自动校验通过→篡改→校验不通过）。同步修正 usage 与 README 「复现指南」（新增 archive 章节；订正过时用例数 102→133；`archive` 与读侧 `snapshot` 概念区分）。
 
 ### M6 · 测试 · 文档 · CI（已交付）
 - `.gitattributes`（`* text=auto eol=lf`）+ CI 双平台加固：Linux 跑 `go test -race -cover`、Windows 跑 `go test -cover`（race 需 CGO，仅 Linux 开以免无 gcc 误红）。

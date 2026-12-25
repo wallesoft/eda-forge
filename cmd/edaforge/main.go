@@ -1,8 +1,8 @@
 // Command edaforge 是 eda-forge 的自跑 CLI 入口（无模型也能跑，便于评审复现）。
 //
-// 当前进度（M1 读侧已齐）：doctor 定位/自检、sessions 列会话、invoke 执行 eda.* JS、
-// snapshot 读工程结构、summarize 读网表摘要、netlist 下钻查单个网络/器件。
-// 后续按里程碑移植 ensureOpen → 写侧 → 库存参照。
+// 当前进度：读侧 doctor/sessions/invoke/snapshot/summarize/netlist；归档 archive
+// （save 快照落盘 + verify 完整性 + restore 恢复到编辑器）。写侧 batchModify、
+// BOM→库存 reserve 库层已具备，CLI 接线见路线图。
 package main
 
 import (
@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/wallesoft/eda-forge/internal/edacli"
+	"github.com/wallesoft/eda-forge/internal/snapshot"
 )
 
 // version 由构建注入（-ldflags "-X main.version=..."），缺省为骨架占位。
@@ -36,11 +37,15 @@ func usage() {
   snapshot   读取会话工程结构 + 原理图/图页清单（--session ID | --latest，-json）
   summarize  读取网表并在进程内裁剪为预算内整板摘要（--session ID | --latest，-json）
   netlist    下钻查单个网络/器件的连接（--net 名 | --designator 位号，--session/--latest，-json）
+  archive    工程快照归档 / 校验 / 恢复（磁盘上的 .eprj2/.eprj3 文件，非编辑器结构；标志需置于路径前）
+             edaforge archive save    [--dest DIR] [--label L] [-json] <eprj>
+             edaforge archive verify  [--sha HEX] [-json] <snapshot>         # 缺 --sha 读同名 .json sidecar
+             edaforge archive restore [-json] <snapshot>                     # 经 CLI open --path 恢复到编辑器
   version    打印版本
 
 路线图（后续里程碑）:
-  ensureOpen 打开/就绪仪式（M2）
-  reserve    抽取 BOM 并落成库存预约
+  batchModify 写侧批量改属性（库层已备，CLI 待接）
+  reserve     BOM→库存预约（库层已备，CLI 待接）
 
 详见 README.md 与 CHANGELOG.md。话题 #嘉立创EDA AI生态热身赛`)
 }
@@ -71,6 +76,8 @@ func main() {
 		os.Exit(runSummarize(os.Args[2:]))
 	case "netlist":
 		os.Exit(runNetlist(os.Args[2:]))
+	case "archive":
+		os.Exit(runArchive(os.Args[2:]))
 	default:
 		fmt.Fprintf(os.Stderr, "尚未实现: %q（见 CHANGELOG 路线图）\n", os.Args[1])
 		usage()
@@ -484,4 +491,160 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// runArchive 派发工程快照归档子命令：save（落盘）/ verify（完整性核对）/ restore（恢复到编辑器）。
+// 与读侧 snapshot 命令不同——那读的是编辑器里的工程结构，这里操作的是磁盘上的 .eprj2/.eprj3 文件。
+func runArchive(args []string) int {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "archive 需要子命令：save / verify / restore")
+		return 2
+	}
+	switch args[0] {
+	case "save":
+		return runArchiveSave(args[1:])
+	case "verify":
+		return runArchiveVerify(args[1:])
+	case "restore":
+		return runArchiveRestore(args[1:])
+	default:
+		fmt.Fprintf(os.Stderr, "未知 archive 子命令: %q（save / verify / restore）\n", args[0])
+		return 2
+	}
+}
+
+// runArchiveSave 把 .eprj2/.eprj3 工程归档为快照（纯文件操作，脱 EDA 亦可跑），
+// 顺带在同目录写 <快照名>.json sidecar（存 Info），供 archive verify 免带 --sha 自动核对。
+func runArchiveSave(args []string) int {
+	fs := flag.NewFlagSet("archive save", flag.ContinueOnError)
+	dest := fs.String("dest", ".", "快照输出目录")
+	label := fs.String("label", "", "标签（拼进快照文件名，自动净化非法字符）")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出归档信息")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	src := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if src == "" {
+		fmt.Fprintln(os.Stderr, "缺少源工程路径：archive save <eprj2|eprj3>")
+		return 1
+	}
+	info, err := snapshot.Save(src, *dest, *label)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "归档失败:", err)
+		return 1
+	}
+	if err := writeSidecar(info); err != nil {
+		fmt.Fprintln(os.Stderr, "归档已成但 sidecar 写入失败（verify 需显式 --sha）:", err)
+	}
+	if *jsonOut {
+		emitJSON(info)
+		return 0
+	}
+	fmt.Println("快照    :", info.SnapshotPath)
+	fmt.Println("源工程  :", info.SourcePath)
+	fmt.Printf("大小    : %d 字节\n", info.SizeBytes)
+	fmt.Println("SHA-256 :", info.SHA256)
+	fmt.Println("sidecar :", info.SnapshotPath+".json")
+	return 0
+}
+
+// runArchiveVerify 重算快照 SHA-256 与期望值比对。--sha 显式给定优先；否则读同名
+// .json sidecar。命中回 0，不匹配回 1（提示可能损坏/被篡改）。
+func runArchiveVerify(args []string) int {
+	fs := flag.NewFlagSet("archive verify", flag.ContinueOnError)
+	sha := fs.String("sha", "", "期望 SHA-256（缺省读 <快照>.json sidecar）")
+	jsonOut := fs.Bool("json", false, "以 JSON 输出校验结果")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	snap := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if snap == "" {
+		fmt.Fprintln(os.Stderr, "缺少快照路径：archive verify <snapshot> [--sha HEX]")
+		return 1
+	}
+	want := strings.TrimSpace(*sha)
+	if want == "" {
+		info, err := readSidecar(snap)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "未给 --sha 且 sidecar 读取失败:", err)
+			return 1
+		}
+		want = info.SHA256
+	}
+	ok, err := snapshot.Verify(snap, want)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "校验失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(map[string]any{"snapshotPath": snap, "sha256": want, "ok": ok})
+		if ok {
+			return 0
+		}
+		return 1
+	}
+	if ok {
+		fmt.Println("校验通过:", snap)
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "校验不通过（内容与归档时不一致，可能损坏/被篡改）:", snap)
+	return 1
+}
+
+// runArchiveRestore 用官方 CLI open --path 把快照在编辑器中打开（需 EDA 运行）。
+func runArchiveRestore(args []string) int {
+	fs := flag.NewFlagSet("archive restore", flag.ContinueOnError)
+	jsonOut := fs.Bool("json", false, "以 JSON 输出恢复结果")
+	if err := fs.Parse(args); err != nil {
+		return 1
+	}
+	snap := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if snap == "" {
+		fmt.Fprintln(os.Stderr, "缺少快照路径：archive restore <snapshot>")
+		return 1
+	}
+	ctx := context.Background()
+	client, err := edacli.Locate()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "定位失败:", err)
+		return 1
+	}
+	info, err := snapshot.Restore(ctx, client, snap)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "恢复失败:", err)
+		return 1
+	}
+	if *jsonOut {
+		emitJSON(info)
+		return 0
+	}
+	fmt.Println("已恢复  :", info.ProjectPath)
+	fmt.Println("新会话  :", info.SessionID)
+	fmt.Println("提示    : 工程内容仍在异步加载，读结构前建议先走 ensureOpen 仪式（snapshot 命令）")
+	return 0
+}
+
+// writeSidecar 把归档 Info 落到 <快照路径>.json，供后续 verify 免带 --sha。
+func writeSidecar(info snapshot.Info) error {
+	b, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(info.SnapshotPath+".json", append(b, '\n'), 0o644)
+}
+
+// readSidecar 读回 <快照路径>.json 的 Info（校验时取期望 SHA-256）。
+func readSidecar(snapshotPath string) (snapshot.Info, error) {
+	var info snapshot.Info
+	b, err := os.ReadFile(snapshotPath + ".json")
+	if err != nil {
+		return info, err
+	}
+	if err := json.Unmarshal(b, &info); err != nil {
+		return info, err
+	}
+	if strings.TrimSpace(info.SHA256) == "" {
+		return info, fmt.Errorf("sidecar 缺 sha256")
+	}
+	return info, nil
 }

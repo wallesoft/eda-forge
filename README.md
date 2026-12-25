@@ -52,7 +52,7 @@ go run ./cmd/edaforge doctor        # 定位 CLI + 连通自检；-json 出机�
 ```bash
 go test ./...
 ```
-预期：`edacli / ensureopen / reserve / stock` 四包全 `ok`，共 **102** 用例。
+预期：`edacli / ensureopen / stock / reserve / snapshot` 五包全 `ok`，共 **133** 用例。
 竖切全链旗舰测——一条命令演示「打开图纸 → 提取 BOM → 一键预约」跨包接线：
 ```bash
 go test ./internal/ensureopen -run TestFullPipelineEnsureOpenToReserve -v
@@ -76,7 +76,17 @@ go test ./internal/reserve    -run TestReserveEndToEnd -v
 
 > 读侧命令均支持 `--session ID` 指定会话（否则 `--latest` 自动选 GUI 会话）与 `-json` 结构化输出。
 
-### 4. 写侧 / 库存联动（reserve）
+### 4. 工程快照归档（archive：save / verify / restore）
+`save` / `verify` 是纯文件操作，**无需真 EDA** 即可复现；`restore` 经官方 CLI `open --path` 把快照恢复到编辑器（需 EDA 运行）。
+```bash
+printf 'PK ...' > demo.eprj2                                        # 真实场景是编辑器里的工程文件
+edaforge archive save   --dest snaps --label before-refactor demo.eprj2 # 归档 + 写 <快照>.json sidecar
+edaforge archive verify snaps/demo_before-refactor_*.eprj2              # 缺 --sha 自动读 sidecar 核对
+edaforge archive restore snaps/demo_before-refactor_*.eprj2             # 在编辑器打开，回新会话 id
+```
+预期：`save` 打印快照绝对路径 + SHA-256；`verify` 命中回「校验通过」退出码 `0`，篡改快照后回「校验不通过」退出码 `1`；`restore` 打印新 `sessionId`。归档名 = `原名_标签_时间戳.ext`（标签自动净化防路径穿越）。标志需置于路径前（Go flag 约定）。
+
+### 5. 写侧 / 库存联动（reserve）
 CLI `reserve` 子命令在路线图中（见 `CHANGELOG.md`）；当前以库 API 落定并被全链测固化，接线如下：
 ```go
 client := edacli.NewClient(exePath, nil)
