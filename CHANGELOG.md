@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-> 本项目按里程碑小步移植（非一次性交付）。当前进度：**M0 / M1 / M2 / M4 已交付**，**M3 / M6 进行中**，M5 / M7 见文末路线图。逐项能力与验收对应关系见 [`docs/acceptance.md`](docs/acceptance.md)。
+> 本项目按里程碑小步移植（非一次性交付）。当前进度：**M0 / M1 / M2 / M4 / M6 已交付**，**M3 / M5 进行中**，M7 见文末路线图。逐项能力与验收对应关系见 [`docs/acceptance.md`](docs/acceptance.md)。
 
 ### M0 · 立项 & 开源骨架
 - 仓库结构、中文 README、Apache-2.0 许可、CI（Linux + Windows）骨架。
@@ -35,12 +35,17 @@
 - 状态机 `Machine`：冻结（防超卖、整单原子回滚）→ 实扣（Stock 与 Frozen 成对降）→ 释放 → 红冲（回升总库存），沿任一循环精确还原、无孤儿占用；`Reserve` 一键入口串 Triage + 冻结。
 - 端到端假桩测：`client.Bom → Reserve → Commit/Reverse/Release` 全接线（部分可用拆分、无码整行入购、全圈还原）。
 
-### M6 · 测试 · 文档 · CI（进行中）
+### M5 · `.eprj2` 快照归档 / 恢复（`internal/snapshot`，进行中）
+- `snapshot.Save`：把源 `.eprj2/.eprj3` 工程文件单文件归档到 destDir，目标名 `原名[_标签][_时间戳].ext`（时间戳秒级）；边复制边流式算 SHA-256，回 `Info{snapshotPath,sourcePath,sizeBytes,sha256,createdAt}`。纯标准库、无编辑器会话依赖（源路径显式给定）；非 `.eprj2/.eprj3`、目录、缺失、空参均前置拦截，半截快照自动回滚删除。
+- `snapshot.Verify`：重算快照 SHA-256 与期望值比对（归档/传输完整性核对）；`sanitizeFilename` 将标签压成文件名安全片段（保留字母数字/`-`/`_`/中文，路径分隔符与空格转下划线，防标签污染名或穿越）。
+- 新增 8 测（往返一致 + SHA-256 与独立算法比对、篡改检出、错扩展/目录/缺失/空参拦截、标签防路径穿越）。
+
+### M6 · 测试 · 文档 · CI（已交付）
 - `.gitattributes`（`* text=auto eol=lf`）+ CI 双平台加固：Linux 跑 `go test -race -cover`、Windows 跑 `go test -cover`（race 需 CGO，仅 Linux 开以免无 gcc 误红）。
 - 竖切全链集成测 `TestFullPipelineEnsureOpenToReserve`：一台假 CLI 串「打开图纸 → 提取 BOM → 一键 Reserve」跨包接线，覆盖被复用底座调用序列。
 - README 扩写「复现指南」（前置 / EDA 定位 / 构建自检 / 无 EDA 全量测试 / 真 EDA 读侧命令与预期 / 写侧库 API）。
 - 新增 `docs/acceptance.md`：V1–V19 目标验收表（脱敏、逐行映射真实 `go test` 证据、诚实标态）。
-- 全量 **102 测绿**（edacli 40 + ensureopen 30 + stock 14 + reserve 18）。
+- 交付时全量 **102 测绿**（edacli 40 + ensureopen 30 + stock 14 + reserve 18；后续 M3/M5 续增，现总数见本文首）。
 
 ### Fixed
 - `.gitignore`：`eda-forge` / `edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
@@ -57,16 +62,16 @@
 - [x] 目标验收表（`docs/acceptance.md`，已脱敏）
 - [x] ≥3 个可运行测试案例（TC1–TC4，均为真实 `go test` 命令）
 - [x] 跨平台 CI 可跑（Linux + Windows，Linux 带 `-race`）
-- [x] 全量测试脱真 EDA 可跑（102 用例，假 CLI 桩）
+- [x] 全量测试脱真 EDA 可跑（130 用例，假 CLI 桩 / 临时目录）
 - [x] 脱敏达标（无凭据 / 私有路径 / 外部仓名；仓内 grep 零命中）
 - [ ] 演示视频 + 话题标签 #嘉立创EDA AI生态热身赛（M7）
-- [ ] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 见路线图
+- [ ] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 代码已落，真机端到端 / 恢复到编辑器待验（见路线图）
 
 ---
 
 ## 路线图（按里程碑小步移植，待办）
 
-- **M3 写侧** `sch.batchModify`：Source API 快路径 + canvas 兜底。
-- **M5** `.eprj2` 工程快照归档 / CLI 一条命令恢复到编辑器。
+- **M3 写侧** `sch.batchModify`：Source API 快路径（能力闸/三元组/同源回读写流）+ canvas 兜底已落码；仅待 `.eprj2` 副本真机端到端验证。
+- **M5** `.eprj2` 快照归档 / CLI 一条命令恢复到编辑器：`snapshot.Save`/`Verify` 已落；待 `restore`（接 CLI open）+ 副本往返端到端验证。
 - **M7** 演示视频与作品提交。
 - **库存联动完整版**（mini 参照之上的仓外业务后端）：FIFO 存储格扣减 / 出入库流水 / 三账一致 / re-extract 幂等 / 未归组迁移。
