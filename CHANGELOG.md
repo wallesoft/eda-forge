@@ -42,6 +42,7 @@
 - `.gitattributes`（M6 片1）：`* text=auto eol=lf` 统一源码行尾为 LF，并对 exe/dll/图片/压缩包等标注 binary 不转换。这是让 Windows runner 上 `gofmt -l` 不把 CRLF 全线误判为未格式化、CI 双平台真能跑绿的硬前提。
 - CI 加固（M6 片1）：矩阵新增 per-OS `test-cmd`——ubuntu-latest 跑 `go test -race -cover ./...`、windows-latest 跑 `go test -cover ./...`（race 需 CGO + C 编译器，只在 Linux 开以免 Windows 无 gcc 误红）；build/vet/gofmt 双平台保持。
 - `internal/ensureopen` 竖切全链集成测（M6 片1）：`fullFake` 补 `getNetlist` 分支后新增 `TestFullPipelineEnsureOpenToReserve`，一台假 CLI 同时喂 ensureOpen 完整仪式序列（session→ready→pages→activate）与 BOM 提取，串起「打开图纸 → 提取 BOM → 一键 Reserve」跨包接线，验分诊合计（6/4/2）、冻结只增 frozen 不动 stock、预约按激活页归组且 reserved、getNetlist 晚于 openDocument 的时序。全量 102 测绿（edacli 40 + ensureopen 30 + stock 14 + reserve 18）。
+- README 复现章节（M6 片2）：把旧「快速开始」扩为评审照做即可的「复现指南」——前置与 EDA 定位三级优先（`LCEDA_PRO_PATH` → 常见安装路径自动探测 → PATH）、构建/`doctor` 自检与退出码约定（0/1/2）、无需真 EDA 的全量测试复现（`go test ./...` 102 用例 + 两条竖切旗舰测带预期输出）、真 EDA 读侧命令样例与预期结果（sessions/snapshot/summarize/netlist/invoke 逐条）、写侧 reserve 库 API 接线与 CI 徽章。命令/flag/输出均据 `cmd/edaforge` 实际实现与实跑回显核对，不虚构。
 
 
 

@@ -3,6 +3,8 @@
 > 用嘉立创EDA（JLCEDA / EasyEDA）专业版**官方 CLI** 驱动桌面端的自动化插件 / 命令行工具，打通「设计现场 ↔ 物料台账」。
 > 赛道：工具生态（插件 / CLI / SDK / 脚本）
 
+[![CI](https://github.com/wallesoft/eda-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/wallesoft/eda-forge/actions/workflows/ci.yml)
+
 **统一参赛话题：#嘉立创EDA AI生态热身赛**
 
 ## 它能做什么（30 秒）
@@ -25,11 +27,65 @@
 
 > 致谢：本项目参考了官方 [`easyeda/easyeda-cli-skill`](https://github.com/easyeda/easyeda-cli-skill)（Apache-2.0）的 CLI 用法与检测思路。
 
-## 快速开始（复现）
-- 前置：嘉立创EDA 专业版 v4.1.70+（推荐 4.1.118+）；Go 1.25+
-- 构建：`go build ./...`
-- 测试：`go test ./...`（假 CLI 桩，无需真 EDA）
-- CLI：`go run ./cmd/edaforge`
+## 复现指南（评审照做即可）
+
+### 0. 前置
+- **Go 1.25+**。
+- 真 EDA 演示需：嘉立创EDA 专业版 **v4.1.70+**（推荐 4.1.118+），启动并打开任一工程。
+- **没装 EDA 也能完整复现第 2 节的全量测试**（假 CLI 桩，不依赖真 EDA）。
+- 定位 EDA CLI（优先级从高到低，三选一）：
+  1. 环境变量 `LCEDA_PRO_PATH=<路径>/lceda-pro.exe`
+  2. 自动探测常见安装位（`%LOCALAPPDATA%\Programs\lceda-pro\lceda-pro.exe`、`C:\Program Files\lceda-pro\lceda-pro.exe` 等）
+  3. `lceda-pro` / `easyeda-pro` 已在 `PATH`
+
+### 1. 构建 / 自检
+```bash
+go build ./...
+go run ./cmd/edaforge doctor        # 定位 CLI + 连通自检；-json 出机器可读信封
+```
+预期：打印版本与人读结论。退出码约定 —— **0**=已连接 / **1**=定位或自检失败 / **2**=已定位但未连接（提示先打开编辑器）。
+
+### 2. 全量测试复现（无需真 EDA）
+```bash
+go test ./...
+```
+预期：`edacli / ensureopen / reserve / stock` 四包全 `ok`，共 **102** 用例。
+竖切全链旗舰测——一条命令演示「打开图纸 → 提取 BOM → 一键预约」跨包接线：
+```bash
+go test ./internal/ensureopen -run TestFullPipelineEnsureOpenToReserve -v
+go test ./internal/reserve    -run TestReserveEndToEnd -v
+```
+预期输出：
+```
+=== RUN   TestFullPipelineEnsureOpenToReserve
+--- PASS: TestFullPipelineEnsureOpenToReserve (0.00s)
+```
+
+### 3. 读侧命令样例 + 预期结果（需真 EDA，编辑器已打开工程）
+| 命令 | 作用 | 预期结果 |
+|---|---|---|
+| `edaforge sessions` | 列会话 | 含一条 `origin=user` 的存活 GUI 窗口 |
+| `edaforge snapshot --latest` | 工程结构 + 图页清单 | 打印 readyState / 工程名 / 原理图与图页列表 |
+| `edaforge summarize --latest` | 整板网表摘要 | 器件表 + net→pins 聚合，进程内裁剪到预算内（大板不炸 token） |
+| `edaforge netlist --latest --net VCC` | 下钻单网络 | 该网络的 pin 清单 |
+| `edaforge netlist --latest --designator D1` | 下钻单器件 | 该器件各 pin → 网络连接 |
+| `edaforge invoke --latest "await eda.dmt_Project.getProjectInfo()"` | 任意 eda.* JS | 原始 JSON 结果 |
+
+> 读侧命令均支持 `--session ID` 指定会话（否则 `--latest` 自动选 GUI 会话）与 `-json` 结构化输出。
+
+### 4. 写侧 / 库存联动（reserve）
+CLI `reserve` 子命令在路线图中（见 `CHANGELOG.md`）；当前以库 API 落定并被全链测固化，接线如下：
+```go
+client := edacli.NewClient(exePath, nil)
+m := ensureopen.New(client)
+session, page, _, _ := m.EnsureOpen(ctx, projectPath, "")                 // 打开 + 就绪 + 激活
+bom, _ := client.Bom(ctx, session)                                        // 提取 BOM
+res, _ := reserve.NewMachine(store).Reserve(ctx, bom, page.UUID, projectID) // 分诊 existing/purchase + 冻结
+```
+一键 `Reserve` = `Triage`（分诊）+ `FreezeReport`（冻结 existing 行）；后续 `Commit`/`Release`/`Reverse` 走冻结→实扣→红冲状态机。可复现验证见第 2 节两条测。
+
+### CI
+push / PR 自动跑 **Linux + Windows** 双平台：`gofmt` / `go build` / `go vet` / `go test`（Linux 带 `-race`，两端带 `-cover`）。见顶部徽章与 `.github/workflows/ci.yml`。
 
 ## 能力清单（稳定 / 🔬实验性）
 - 稳定只读：`project.snapshot`、`sch.summarize`、`sch.netlist`、`bom.extract`、`project.path`、`doc`。
