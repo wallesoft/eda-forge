@@ -43,7 +43,8 @@ func usage() {
              edaforge archive verify  [--sha HEX] [-json] <snapshot>         # 缺 --sha 读同名 .json sidecar
              edaforge archive restore [-json] <snapshot>                     # 经 CLI open --path 恢复到编辑器
   batch-modify 写侧批量改器件属性（Source 快路径 + canvas 兜底；需真 EDA）
-             edaforge batch-modify --project <eprj> [--page 名] --ops <ops.json> [-json]
+             edaforge batch-modify --project <eprj> [--page 名] --ops <ops.json> [-json] [--dry-run]
+             --dry-run 只读预览现值与影响面（CHANGE/SAME/MISS），绝不写入
              ops.json = [{"designator":"R1","prop":"Value","newValue":"10k"}, ...]
   version    打印版本
 
@@ -663,6 +664,7 @@ func runBatchModify(args []string) int {
 	page := fs.String("page", "", "图页名（多页消歧，可省）")
 	opsFile := fs.String("ops", "", "操作 JSON 文件：[{designator,prop,newValue}, ...]")
 	jsonOut := fs.Bool("json", false, "以 JSON 输出修改摘要")
+	dryRun := fs.Bool("dry-run", false, "只读预览：显示每器件现值与是否会变，绝不写入")
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
@@ -695,9 +697,18 @@ func runBatchModify(args []string) int {
 		return 1
 	}
 	m := ensureopen.New(client)
-	sum, err := m.BatchModify(ctx, *project, *page, ops)
+	var sum ensureopen.ModifySummary
+	if *dryRun {
+		sum, err = m.BatchModifyDryRun(ctx, *project, *page, ops)
+	} else {
+		sum, err = m.BatchModify(ctx, *project, *page, ops)
+	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "批量修改失败:", err)
+		if *dryRun {
+			fmt.Fprintln(os.Stderr, "预览失败:", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "批量修改失败:", err)
+		}
 		return 1
 	}
 	if *jsonOut {
@@ -707,21 +718,38 @@ func runBatchModify(args []string) int {
 		}
 		return 0
 	}
-	fmt.Printf("路径    : %s\n", sum.Path)
-	fmt.Printf("总计    : %d / 成功 %d / 失败 %d\n", sum.Total, sum.Modified, sum.Failed)
-	for _, r := range sum.Results {
-		status := "OK"
-		switch {
-		case !r.OK:
-			status = "FAIL"
-		case sum.Path == "source" && !r.Verified:
-			status = "OK?"
+	if *dryRun {
+		fmt.Printf("模式    : dry-run（只读预览，未写入）\n")
+		fmt.Printf("路径    : %s\n", sum.Path)
+		fmt.Printf("总计    : %d / 将变更 %d / 找不到 %d\n", sum.Total, sum.Modified, sum.Failed)
+		for _, r := range sum.Results {
+			if !r.OK {
+				fmt.Printf("  [%-6s] %-6s %s  ← %s\n", "MISS", orDash(r.Designator), orDash(r.Prop), r.Error)
+				continue
+			}
+			tag := "SAME"
+			if r.WillChange {
+				tag = "CHANGE"
+			}
+			fmt.Printf("  [%-6s] %-6s %s: %v → %s\n", tag, orDash(r.Designator), orDash(r.Prop), r.Current, r.NewValue)
 		}
-		line := fmt.Sprintf("  [%-4s] %-6s %s = %s", status, orDash(r.Designator), orDash(r.Prop), r.NewValue)
-		if r.Error != "" {
-			line += "  ← " + r.Error
+	} else {
+		fmt.Printf("路径    : %s\n", sum.Path)
+		fmt.Printf("总计    : %d / 成功 %d / 失败 %d\n", sum.Total, sum.Modified, sum.Failed)
+		for _, r := range sum.Results {
+			status := "OK"
+			switch {
+			case !r.OK:
+				status = "FAIL"
+			case sum.Path == "source" && !r.Verified:
+				status = "OK?"
+			}
+			line := fmt.Sprintf("  [%-4s] %-6s %s = %s", status, orDash(r.Designator), orDash(r.Prop), r.NewValue)
+			if r.Error != "" {
+				line += "  ← " + r.Error
+			}
+			fmt.Println(line)
 		}
-		fmt.Println(line)
 	}
 	if sum.Failed > 0 {
 		return 1

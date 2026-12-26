@@ -23,6 +23,9 @@ type ModifyResult struct {
 	Verified   bool   `json:"verified"`
 	Readback   any    `json:"readback,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// 以下两字段仅供 --dry-run 预览路径填充（写侧不填→零值）。
+	Current    any  `json:"current,omitempty"`    // 改前现值（dry-run 读回）
+	WillChange bool `json:"willChange,omitempty"` // 现值 != 新值 → 本次将实际变更
 }
 
 // ModifySummary 一次批量改的聚合结果（Path 恒 "source"，供上层与 canvas 路径统一消费）。

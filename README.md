@@ -87,7 +87,7 @@ edaforge archive restore snaps/demo_before-refactor_*.eprj2             # 在编
 预期：`save` 打印快照绝对路径 + SHA-256；`verify` 命中回「校验通过」退出码 `0`，篡改快照后回「校验不通过」退出码 `1`；`restore` 打印新 `sessionId`。归档名 = `原名_标签_时间戳.ext`（标签自动净化防路径穿越）。标志需置于路径前（Go flag 约定）。
 
 ### 5. 写侧批量改属性（batch-modify，需真 EDA）
-`batch-modify` 经 `ensureopen.Manager.BatchModify` 按能力闸择路（Source 同源回读快路径 / canvas 兜底），一次改多个器件属性。前置校验（缺 `--project`/`--ops`、ops 文件不存在、JSON 非法、空数组）在定位 EDA 之前完成、零进程，可离线复现；真机端到端写入见路线图任务 214。
+`batch-modify` 经 `ensureopen.Manager.BatchModify` 按能力闸择路（Source 同源回读快路径 / canvas 兜底），一次改多个器件属性。前置校验（缺 `--project`/`--ops`、ops 文件不存在、JSON 非法、空数组）在定位 EDA 之前完成、零进程，可离线复现；真机端到端写入见路线图任务 214。加 `--dry-run` 则全程只读（对标选题 #9 的 Dry-Run 护栏）：仅回读每器件现值、标注 `CHANGE`/`SAME`/`MISS`，绝不落任何写操作，供改前确认影响面。
 ```bash
 cat > ops.json <<'JSON'
 [{"designator":"R1","prop":"Value","newValue":"10k"},
@@ -95,8 +95,9 @@ cat > ops.json <<'JSON'
 JSON
 edaforge batch-modify --project ./demo.eprj2 --ops ops.json          # 人读摘要表
 edaforge batch-modify --project ./demo.eprj2 --page "页1" --ops ops.json -json
+edaforge batch-modify --project ./demo.eprj2 --ops ops.json --dry-run   # 只读预览，绝不写入
 ```
-预期：打印 `路径 : source|canvas` + `总计 / 成功 / 失败` + 逐条 `[OK/FAIL/OK?] 位号 prop = 值`（`OK?` = Source 路径写后回读未确认）；有失败退出码 `1`。`ops` 走 `--args` 结构化通道不进 JS 字面量、身份三元组经 `%q` 注入（防注入）。
+预期：打印 `路径 : source|canvas` + `总计 / 成功 / 失败` + 逐条 `[OK/FAIL/OK?] 位号 prop = 值`（`OK?` = Source 路径写后回读未确认）；有失败退出码 `1`。`ops` 走 `--args` 结构化通道不进 JS 字面量、身份三元组经 `%q` 注入（防注入）。`--dry-run` 则额外打印 `模式 : dry-run（只读预览，未写入）` + `总计 / 将变更 / 找不到` + 逐条 `[CHANGE/SAME/MISS] 位号 prop: 现值 → 新值`。
 
 ### 6. 库存联动（reserve）
 CLI `reserve` 子命令在路线图中（见 `CHANGELOG.md`）；当前以库 API 落定并被全链测固化，接线如下：
