@@ -19,7 +19,7 @@
 | V1 | 官方 CLI 连接 | `doctor` 返已连接结论；未开 EDA 时优雅降级文案，不硬崩 | `TestDoctorConnected` / `TestDoctorNotConnected` / `TestDoctorProcessFailure` | ✅ |
 | V2 | exe 自动定位 | 环境变量 → 已知安装目录 → PATH 三级探测 `lceda-pro`/`easyeda-pro`，含版本下限闸 | `TestLocateEnv` / `TestLocateEnvInvalidFallsBack` / `TestDetectLowVersion` | ✅ |
 | V3 | ensureOpen 仪式 | open → 轮询 ready → 枚举图页 → 激活；`waitForDocumentReady` 在已激活页永不返回时走**独立短超时降级放行**（不挂死） | `TestEnsureOpenHappySinglePage` / `TestActivatePageWaitHangsDegrades` / `TestEnsureOpenWaitDegradeStillOk` | ✅ |
-| V4 | 工程快照 | `snapshot` 单次读齐就绪态 + 工程信息 + 原理图/图页清单，体量小 | `TestSnapshotParses` / `TestSnapshotEmptyProject` | ✅ |
+| V4 | 工程快照 | `snapshot` 单次读齐就绪态 + 工程信息 + 原理图/图页清单，体量小 | `TestSnapshotParses` / `TestSnapshotEmptyProject`；真机已验（副本会话实测就绪 `ready` / 工程 / 1 原理图 1 图页） | ✅ 真机已验（顺带修正真机暴露的 JS 分组括号错位） |
 | V5 | 原理图摘要（token 收口） | 摘要在 EDA 进程内裁剪，Go 侧再套防御性收敛；占用随模块数而非器件数增长，超预算置 `Truncated` | `TestEnforceBudgetComps` / `TestEnforceBudgetNets` | ✅ |
 | V6 | 网表下钻 | `netlist` 按 net / designator 返切片，一次答一点；键升序保证可复现 | `TestNetlistByNet` / `TestNetlistByDesignator` / `TestNetListSorted` | ✅ |
 | V7 | BOM 提取 | `bom.extract` 返位号 / C 码 / 值 / 封装 / 数量，同 C 码聚合、未编码退位号各成一行 | `TestBomParses` / `TestBomSortDesignators` / `TestBomEnforceBudget` | ✅ |
@@ -29,7 +29,7 @@
 | V11 | 红冲回退（Reverse） | committed→reversed 时把出库量补回总库存，走完一圈精确还原、账平 | `TestCommitReleaseReverseAccounting` | 🔧 同上；完整版的格子回填 / 入库流水未纳入参照 |
 | V12 | re-extract 幂等 | 同图重抽不双记账（改量收敛、删料归还、不动手工/已实扣行） | — | ⏳ 路线图未移植 |
 | V13 | 未归组迁移 | 图从未归组归入正式项目，只重挂归属、冻结总量不变 | — | ⏳ 路线图未移植 |
-| V14 | 工程快照 / 恢复 | `.eprj3`/`.eprj2` 快照落盘（附 SHA-256 完整性校验）→ CLI `open --path` 恢复到编辑器 | `internal/snapshot` `Save`/`Verify`/`Restore`（`TestSaveAndVerifyRoundtrip` / `TestVerifyTampered` / `TestRestoreHappyOpensByPath` 等 11 测）；CLI `archive save/verify/restore` 已接命令面（`cmd/edaforge`），save/verify 脱 EDA 端到端实证 | 🔧 快照+恢复 CLI 已落，副本真机往返待 |
+| V14 | 工程快照 / 恢复 | `.eprj3`/`.eprj2` 快照落盘（附 SHA-256 完整性校验）→ CLI `open --path` 恢复到编辑器 | `internal/snapshot` `Save`/`Verify`/`Restore`（`TestSaveAndVerifyRoundtrip` / `TestVerifyTampered` / `TestRestoreHappyOpensByPath` 等 11 测）；CLI `archive save/verify/restore` 已接命令面（`cmd/edaforge`），save/verify 脱 EDA 端到端实证 | ✅ 副本真机往返达成（save→verify→发散→restore→回读，快照归档态与已发散副本可区分） |
 | V15 | 跨平台测试可跑 | CI 在 Linux + Windows `go build/vet/test` 全绿（脱真 EDA，走假桩） | `.github/workflows/ci.yml`（矩阵，Linux 带 `-race`）+ `.gitattributes`（`eol=lf`） | ✅ |
 | V16 | ≥3 可运行案例 | 本文 §2 四个案例在公开仓 `go test` 一键复现 | 见 §2 | ✅ |
 | V17 | 脱敏达标 | clone 后不访问任何私有服务即 `build + test` 全绿；仓内无 config / db / key / 私有路径泄漏 | 见 §3 自查 | ✅ |
@@ -98,7 +98,7 @@ go test ./internal/snapshot -v
 
 | 赛事要求 | 落点 | 状态 |
 |---|---|---|
-| 实质接入官方 CLI / `.eprj` | 全程走官方 CLI exec-per-call（`internal/edacli`）；假桩保回归，真机端到端实证见 [`topic-alignment.md`](topic-alignment.md) | 🔧 读侧真机已写就指南；写侧/快照真机往返进行中 |
+| 实质接入官方 CLI / `.eprj` | 全程走官方 CLI exec-per-call（`internal/edacli`）；假桩保回归，真机端到端实证见 [`topic-alignment.md`](topic-alignment.md) | 🔧 读侧真机已验；写侧 batch-modify（source 同源回读 `verified` + 二次 `--dry-run` 复核 `SAME`）与 archive 副本往返真机达成 |
 | GitHub 公开仓 + 真实连续开发记录 | `wallesoft/eda-forge`，按里程碑小步提交（见 git log / `CHANGELOG.md`） | ✅ |
 | 中文 README | [`README.md`](../README.md) 含复现指南 | ✅ |
 | 目标验收表 | 本文 §1 | ✅ |

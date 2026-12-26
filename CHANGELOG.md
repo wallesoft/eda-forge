@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-> 本项目按里程碑小步移植（非一次性交付）。当前进度：**M0 / M1 / M2 / M4 / M6 已交付**，**M3 / M5 进行中**，M7 见文末路线图。逐项能力与验收对应关系见 [`docs/acceptance.md`](docs/acceptance.md)。
+> 本项目按里程碑小步移植（非一次性交付）。当前进度：**M0 / M1 / M2 / M3 / M4 / M5 / M6 已交付**（M3 写侧 / M5 快照均含副本真机端到端实证），仅剩 M7 演示与提交见文末路线图。逐项能力与验收对应关系见 [`docs/acceptance.md`](docs/acceptance.md)。
 
 ### M0 · 立项 & 开源骨架
 - 仓库结构、中文 README、Apache-2.0 许可、CI（Linux + Windows）骨架。
@@ -15,6 +15,7 @@
 - invoke 护栏：超时三闸收敛、`--args` 必须 JSON 对象、代码超 16KB 自动落临时文件用完即删、`EXECUTION_ERROR` / `ok=false` 统一可读化上抛。
 - 读侧能力：`snapshot`（工程信息 + 原理图/图页清单）、`summarize`（网表在 EDA 进程内裁剪 + Go 侧 `EnforceBudget` 二次收敛，大板不炸 token）、`netlist`（net/designator 下钻，走 `--args` 结构化通道免注入）、`bom.extract`（按 C 码聚合、未编码退位号各成一行）。
 - CLI 入口：`doctor` / `sessions` / `invoke` / `snapshot` / `summarize` / `netlist`（`--latest` 自动选 GUI 会话、`-json` 机器可读）。
+- **真机端到端实证（M3/M5 验收闭合）**：本机 lceda-pro 4.1.105 连着下，在工程**副本**上实跑——`batch-modify` 走 `path=source` 写 R1/C1 并同源回读 `verified`，事后独立 `--dry-run` 复核转 `SAME`；`archive save→verify→（发散副本）→restore→回读` 全链路通过，快照归档态与已发散工作副本可区分。真机跑同时暴露并修正 `snapshot` 读侧 JS 的**分组括号错位**（`cond ? String(await x())): 'unknown'` 把 `: 'unknown'` 甩到分组外→ `SYNTAX_ERROR`）——此 bug 因 Go 单测走假 Runner（从不解析这段 JS）而长期未被发现，正好印证「禁用假结果、必须真机实证」红线。
 - 单元测试覆盖定位 / 版本探针 / 信封解析 / invoke 护栏 / 四个读侧原语的解析与预算收敛。
 
 ### M2 · 仪式底座 ensureOpen（`internal/ensureopen`）
@@ -70,13 +71,13 @@
 - [x] 全量测试脱真 EDA 可跑（130 用例，假 CLI 桩 / 临时目录）
 - [x] 脱敏达标（无凭据 / 私有路径 / 外部仓名；仓内 grep 零命中）
 - [ ] 演示视频 + 话题标签 #嘉立创EDA AI生态热身赛（M7）
-- [ ] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 代码已落，真机端到端 / 恢复到编辑器待验（见路线图）
+- [x] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 代码已落 + 副本真机端到端已验（source 回读 verified + archive 往返，本机 lceda-pro 4.1.105 实跑）
 
 ---
 
 ## 路线图（按里程碑小步移植，待办）
 
-- **M3 写侧** `sch.batchModify`：Source API 快路径（能力闸/三元组/同源回读写流）+ canvas 兜底已落码；仅待 `.eprj2` 副本真机端到端验证。
-- **M5** `.eprj2` 快照归档 / CLI 一条命令恢复到编辑器：`snapshot.Save`/`Verify` 已落；待 `restore`（接 CLI open）+ 副本往返端到端验证。
+- **M3 写侧** `sch.batchModify`：Source API 快路径（能力闸/三元组/同源回读写流）+ canvas 兜底已落码 + `.eprj2` 副本真机端到端已验（写 R1/C1 → `path=source` 回读 verified → 二次 dry-run 复核 SAME）。
+- **M5** `.eprj2` 快照归档 / CLI 一条命令恢复到编辑器：`snapshot.Save`/`Verify`/`Restore` 已落 + 副本真机往返已验（save→verify→发散→restore→回读，快照态与发散副本可区分）。
 - **M7** 演示视频与作品提交。
 - **库存联动完整版**（mini 参照之上的仓外业务后端）：FIFO 存储格扣减 / 出入库流水 / 三账一致 / re-extract 幂等 / 未归组迁移。
