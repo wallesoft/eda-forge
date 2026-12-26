@@ -36,7 +36,7 @@ type Snapshot struct {
 //   - getAllSchematicsInfo 返回 s.name / s.parentBoardName / s.page[].{uuid,name}（实测形状）
 const snapshotJS = `
 let ready = 'unknown';
-try { ready = (eda.dmt_Project.getReadyState ? String(await eda.dmt_Project.getReadyState())) : 'unknown'; } catch (e) { ready = 'unknown'; }
+try { ready = (eda.dmt_Project.getReadyState ? String(await eda.dmt_Project.getReadyState()) : 'unknown'); } catch (e) { ready = 'unknown'; }
 const proj = (await eda.dmt_Project.getCurrentProjectInfo()) || {};
 const schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
 return {
