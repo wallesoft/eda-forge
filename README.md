@@ -110,6 +110,16 @@ res, _ := reserve.NewMachine(store).Reserve(ctx, bom, page.UUID, projectID) // �
 ```
 一键 `Reserve` = `Triage`（分诊）+ `FreezeReport`（冻结 existing 行）；后续 `Commit`/`Release`/`Reverse` 走冻结→实扣→红冲状态机。可复现验证见第 2 节两条测。
 
+### 7. 一键端到端演示脚本（M7）
+把上面所有能力串成一条命令，评审照跑即可（可顺带录屏）：
+```bash
+bash scripts/demo.sh                # 未开 EDA：只跑构建 + 全量离线测试 + 连接自检，优雅降级
+bash scripts/demo.sh 你的工程.eprj2  # 连着 EDA：在工程「副本」上实跑下面全链路
+```
+脚本流程：`build` → `go test ./...` → `doctor` → `batch-modify --dry-run`（首跑即打开副本并读每器件现值） → `batch-modify`（实际写属性 + source 同源回读 verified） → 二次 `--dry-run`（应全 `SAME`，证明落盘） → `archive save` + `verify`（SHA-256） → `archive restore`（恢复到编辑器） → `snapshot`（读侧补充，best-effort）。
+
+纪律：全程只操作传入工程的**副本**（`mktemp` 临时目录），绝不改原件；脚本退出自动清理副本。演示用的 `ops` 位号（`R1`/`C1`）若目标工程不存在，`--dry-run` 会如实标 `MISS`（不造假），其余步骤照常。演示打开的会话如需回收：`lceda-pro.exe session abort --session <id>`。
+
 ### CI
 push / PR 自动跑 **Linux + Windows** 双平台：`gofmt` / `go build` / `go vet` / `go test`（Linux 带 `-race`，两端带 `-cover`）。见顶部徽章与 `.github/workflows/ci.yml`。
 

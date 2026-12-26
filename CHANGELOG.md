@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-> 本项目按里程碑小步移植（非一次性交付）。当前进度：**M0 / M1 / M2 / M3 / M4 / M5 / M6 已交付**（M3 写侧 / M5 快照均含副本真机端到端实证），仅剩 M7 演示与提交见文末路线图。逐项能力与验收对应关系见 [`docs/acceptance.md`](docs/acceptance.md)。
+> 本项目按里程碑小步移植（非一次性交付）。当前进度：**M0 / M1 / M2 / M3 / M4 / M5 / M6 已交付**（M3 写侧 / M5 快照均含副本真机端到端实证）；M7 一键演示脚本 `scripts/demo.sh` 已落地（副本真机全链路实跑通过），余录屏与作品提交见文末路线图。逐项能力与验收对应关系见 [`docs/acceptance.md`](docs/acceptance.md)。
 
 ### M0 · 立项 & 开源骨架
 - 仓库结构、中文 README、Apache-2.0 许可、CI（Linux + Windows）骨架。
@@ -53,6 +53,10 @@
 - 新增 `docs/topic-alignment.md` 选题对标：声明工具生态赛道归属、逐条对标官方 #9（事务级 MCP/SDK 底座）、六条「不予立项」红线自检、真机接入实证计划；README 加对标指针与 `.eprj3` 口径；acceptance V14 刷新为「快照已落/恢复待」、补 TC5 快照例、总数 102→130。
 - 交付时全量 **102 测绿**（edacli 40 + ensureopen 30 + stock 14 + reserve 18；后续 M3/M5 续增，现总数见本文首）。
 
+### M7 · 演示脚本与作品提交材料（进行中）
+- 新增 `scripts/demo.sh`：评审照跑即可的一键端到端演示。无真 EDA 时优雅降级为「构建 + 全量离线测试 + 连接自检」；连真 EDA 且传入 `.eprj2` 时，在工程**副本**上实跑「`--dry-run` 预览 → 实际写属性 → 二次 `--dry-run` 复核 SAME → `archive save`+`verify`（SHA-256）→ `archive restore` → 读侧 `snapshot`」全链路，副本与临时快照随脚本退出自动清理、绝不改动原件。本机 lceda-pro 4.1.105 全链路实跑通过。
+- 待办：演示录屏 + 话题标签 #嘉立创EDA AI生态热身赛 作品提交。
+
 ### Fixed
 - `.gitignore`：`eda-forge` / `edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
 
@@ -70,6 +74,7 @@
 - [x] 跨平台 CI 可跑（Linux + Windows，Linux 带 `-race`）
 - [x] 全量测试脱真 EDA 可跑（130 用例，假 CLI 桩 / 临时目录）
 - [x] 脱敏达标（无凭据 / 私有路径 / 外部仓名；仓内 grep 零命中）
+- [x] 一键端到端演示脚本 `scripts/demo.sh`（无 EDA 跑离线全量；连真 EDA 在副本上跑预览→写→复核→归档→恢复全链路，本机实跑通过）
 - [ ] 演示视频 + 话题标签 #嘉立创EDA AI生态热身赛（M7）
 - [x] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 代码已落 + 副本真机端到端已验（source 回读 verified + archive 往返，本机 lceda-pro 4.1.105 实跑）
 
@@ -79,5 +84,5 @@
 
 - **M3 写侧** `sch.batchModify`：Source API 快路径（能力闸/三元组/同源回读写流）+ canvas 兜底已落码 + `.eprj2` 副本真机端到端已验（写 R1/C1 → `path=source` 回读 verified → 二次 dry-run 复核 SAME）。
 - **M5** `.eprj2` 快照归档 / CLI 一条命令恢复到编辑器：`snapshot.Save`/`Verify`/`Restore` 已落 + 副本真机往返已验（save→verify→发散→restore→回读，快照态与发散副本可区分）。
-- **M7** 演示视频与作品提交。
+- **M7** 一键演示脚本 `scripts/demo.sh` 已落；余演示视频与作品提交。
 - **库存联动完整版**（mini 参照之上的仓外业务后端）：FIFO 存储格扣减 / 出入库流水 / 三账一致 / re-extract 幂等 / 未归组迁移。
