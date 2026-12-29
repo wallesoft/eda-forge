@@ -54,8 +54,11 @@
 - 交付时全量 **102 测绿**（edacli 40 + ensureopen 30 + stock 14 + reserve 18；后续 M3/M5 续增，现总数见本文首）。
 
 ### M7 · 演示脚本与作品提交材料（进行中）
-- 新增 `scripts/demo.sh`：评审照跑即可的一键端到端演示。无真 EDA 时优雅降级为「构建 + 全量离线测试 + 连接自检」；连真 EDA 且传入 `.eprj2` 时，在工程**副本**上实跑「`--dry-run` 预览 → 实际写属性 → 二次 `--dry-run` 复核 SAME → `archive save`+`verify`（SHA-256）→ `archive restore` → 读侧 `snapshot`」全链路，副本与临时快照随脚本退出自动清理、绝不改动原件。本机 lceda-pro 4.1.105 全链路实跑通过。
-- 待办：演示录屏 + 话题标签 #嘉立创EDA AI生态热身赛 作品提交。
+- 新增 `scripts/demo.sh`：评审照跑即可的一键端到端演示。无真 EDA 时优雅降级为「构建 + 全量离线测试 + 连接自检」；连真 EDA 且传入 `.eprj2` 时，在工程**副本**上实跑「`--dry-run` 预览 → 实际写属性 → 二次 `--dry-run` 复核 SAME → `archive save`+`verify`（SHA-256）→ `archive restore` → 读侧 `snapshot`」全链路，副本与临时快照随脚本退出自动清理、绝不改动原件。本机 lceda-pro 4.1.105 首验全链路实跑通过，编辑器升级至 4.1.140 后复验仍绿（写 R1/C1 → `verified` → 二次预览全 `SAME` → `verify` 校验通过 → `restore` 回新会话）。
+- `scripts/demo.sh` 加入首轮 **预热重试**：实测发现编辑器刚启动/刚升级后首次 open 会超出单次就绪窗口报 `BRIDGE_NOT_READY`，重试一次即通。
+- 新增 `docs/demo-storyboard.md` 录制分镜：逐镜画面/旁白/预期回显、异常处理必拍镜头（非法 JSON / 空 ops / 不存在位号标 MISS / 篡改快照 verify 不通过，均已实测退出码）、完成情况与限制口播稿、含话题标签的发布简介模板与发布前自检清单。
+- 对照赛事提交硬要求自查并修正文档失真：README 用例数 133 → **实测 136 顶层（含子测试 145）**；写侧「真机端到端见路线图任务 214」改为已达成；`docs/acceptance.md` §4 拆「≥3 测试案例（TC1–TC5）/ 安装步骤与预期结果 / 必带话题 / 演示视频」逐行据实标态，“实质接入”行 🔧 → ✅。
+- 待办（人工）：演示录屏上传（简介需带 #嘉立创EDA AI生态热身赛）+ 赛事作品提交。
 
 ### Fixed
 - `.gitignore`：`eda-forge` / `edaforge` 加根锚定 `/`，不再误伤源码目录 `cmd/edaforge/`（此前导致 CLI 入口未入库）。
@@ -70,13 +73,14 @@
 - [x] 中文 README（含评审照做即可的复现指南）
 - [x] Apache-2.0 许可（见 `LICENSE`）
 - [x] 目标验收表（`docs/acceptance.md`，已脱敏）
-- [x] ≥3 个可运行测试案例（TC1–TC4，均为真实 `go test` 命令）
+- [x] ≥3 个可运行测试案例（TC1–TC5，均为真实 `go test` 命令）
 - [x] 跨平台 CI 可跑（Linux + Windows，Linux 带 `-race`）
-- [x] 全量测试脱真 EDA 可跑（130 用例，假 CLI 桩 / 临时目录）
+- [x] 全量测试脱真 EDA 可跑（136 顶层用例 / 含子测试 145，假 CLI 桩 / 临时目录）
 - [x] 脱敏达标（无凭据 / 私有路径 / 外部仓名；仓内 grep 零命中）
 - [x] 一键端到端演示脚本 `scripts/demo.sh`（无 EDA 跑离线全量；连真 EDA 在副本上跑预览→写→复核→归档→恢复全链路，本机实跑通过）
-- [ ] 演示视频 + 话题标签 #嘉立创EDA AI生态热身赛（M7）
-- [x] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 代码已落 + 副本真机端到端已验（source 回读 verified + archive 往返，本机 lceda-pro 4.1.105 实跑）
+- [x] 参赛话题 #嘉立创EDA AI生态热身赛 已完整写入 README 首屏与页尾
+- [ ] 演示视频录制与上传（分镜/旁白/异常处理必拍镜头见 `docs/demo-storyboard.md`；发布简介需再带一次话题标签）
+- [x] 写侧 `sch.batchModify`（M3）、`.eprj2` 快照 / 恢复（M5）—— 代码已落 + 副本真机端到端已验（source 回读 verified + archive 往返，本机 lceda-pro 4.1.105 首验 / 4.1.140 复验）
 
 ---
 

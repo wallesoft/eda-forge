@@ -18,6 +18,14 @@ TMP="$(mktemp -d)"
 cleanup() { rm -rf "$TMP" 2>/dev/null || true; }
 trap cleanup EXIT
 
+# 编辑器刚启动（或刚升级）后首次 open 可能超出单次就绪等待而报 BRIDGE_NOT_READY，
+# 实测重试一次即通；这里只对需要打开工程的调用做一轮预热重试。
+run_open() {
+  "$BIN" "$@" && return 0
+  echo "   （首次未就绪，多为编辑器冷启动，预热重试一次…）"
+  "$BIN" "$@"
+}
+
 echo "== 0. 构建 =="
 mkdir -p bin
 if ! go build -o "$BIN" ./cmd/edaforge; then
@@ -58,7 +66,7 @@ printf '[{"designator":"R1","prop":"Value","newValue":"10k"},{"designator":"C1",
 
 echo
 echo "== 3. 写侧 --dry-run 只读预览（首跑即打开副本 + 读每器件现值，绝不写入）=="
-"$BIN" batch-modify --project "$COPY" --ops "$OPS" --dry-run
+run_open batch-modify --project "$COPY" --ops "$OPS" --dry-run
 
 echo
 echo "== 4. 写侧实际改属性（Source 快路径 + 同源回读 verified）=="

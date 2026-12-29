@@ -98,11 +98,12 @@ go test ./internal/snapshot -v
 
 | 赛事要求 | 落点 | 状态 |
 |---|---|---|
-| 实质接入官方 CLI / `.eprj` | 全程走官方 CLI exec-per-call（`internal/edacli`）；假桩保回归，真机端到端实证见 [`topic-alignment.md`](topic-alignment.md) | 🔧 读侧真机已验；写侧 batch-modify（source 同源回读 `verified` + 二次 `--dry-run` 复核 `SAME`）与 archive 副本往返真机达成 |
-| GitHub 公开仓 + 真实连续开发记录 | `wallesoft/eda-forge`，按里程碑小步提交（见 git log / `CHANGELOG.md`） | ✅ |
+| 实质接入官方 CLI / `.eprj` | 全程走官方 CLI exec-per-call（`internal/edacli`）；真机接入实证见 [`topic-alignment.md`](topic-alignment.md) | ✅ 读侧 + 写侧 batch-modify（source 同源回读 `verified` + 二次 `--dry-run` 复核 `SAME`）+ archive 副本往返均本机 lceda-pro 4.1.105 真机达成 |
+| GitHub 公开仓 + 真实连续开发记录 | `wallesoft/eda-forge`，按里程碑小步提交（见 git log / `CHANGELOG.md`）——2026-12-21 起 34 个连续提交 | ✅ |
 | 中文 README | [`README.md`](../README.md) 含复现指南 | ✅ |
 | 目标验收表 | 本文 §1 | ✅ |
-| ≥3 可运行测试案例 | 本文 §2（TC1–TC4） | ✅ |
-| 复现说明 | `README.md` § 复现指南 | ✅ |
-| 演示视频 + 话题标签 | #嘉立创EDA AI生态热身赛 | ⏳ 提交阶段 |
+| ≥3 可运行测试案例 | 本文 §2（TC1–TC5）+ `scripts/demo.sh` 一键全链路 | ✅ |
+| 安装步骤 / 运行命令 / 预期结果 | `README.md` § 复现指南（逐命令预期输出 + 退出码约定） | ✅ |
+| 必带参赛话题 #嘉立创EDA AI生态热身赛 | `README.md` 首尾两处完整标注；视频发布简介需再带一次 | ✅ README 已落 / ⏳ 随视频发布 |
+| 项目演示视频 | 录制脚本与分镜见 [`docs/demo-storyboard.md`](demo-storyboard.md)，真实操作由 `scripts/demo.sh` 跑 | ⏳ 待录制上传 |
 | 若用模型：可复现记录 + 厂商验证 | 主线不依赖模型，可豁免；AI 门面属后续加分 | 🔬 |

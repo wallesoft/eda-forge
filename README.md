@@ -52,7 +52,7 @@ go run ./cmd/edaforge doctor        # 定位 CLI + 连通自检；-json 出机�
 ```bash
 go test ./...
 ```
-预期：`edacli / ensureopen / stock / reserve / snapshot` 五包全 `ok`，共 **133** 用例。
+预期：`edacli / ensureopen / stock / reserve / snapshot` 五包全 `ok`，共 **136** 顶层用例（含子测试计 145 项），`FAIL` 为 0。
 竖切全链旗舰测——一条命令演示「打开图纸 → 提取 BOM → 一键预约」跨包接线：
 ```bash
 go test ./internal/ensureopen -run TestFullPipelineEnsureOpenToReserve -v
@@ -87,7 +87,7 @@ edaforge archive restore snaps/demo_before-refactor_*.eprj2             # 在编
 预期：`save` 打印快照绝对路径 + SHA-256；`verify` 命中回「校验通过」退出码 `0`，篡改快照后回「校验不通过」退出码 `1`；`restore` 打印新 `sessionId`。归档名 = `原名_标签_时间戳.ext`（标签自动净化防路径穿越）。标志需置于路径前（Go flag 约定）。
 
 ### 5. 写侧批量改属性（batch-modify，需真 EDA）
-`batch-modify` 经 `ensureopen.Manager.BatchModify` 按能力闸择路（Source 同源回读快路径 / canvas 兜底），一次改多个器件属性。前置校验（缺 `--project`/`--ops`、ops 文件不存在、JSON 非法、空数组）在定位 EDA 之前完成、零进程，可离线复现；真机端到端写入见路线图任务 214。加 `--dry-run` 则全程只读（对标选题 #9 的 Dry-Run 护栏）：仅回读每器件现值、标注 `CHANGE`/`SAME`/`MISS`，绝不落任何写操作，供改前确认影响面。
+`batch-modify` 经 `ensureopen.Manager.BatchModify` 按能力闸择路（Source 同源回读快路径 / canvas 兜底），一次改多个器件属性。前置校验（缺 `--project`/`--ops`、ops 文件不存在、JSON 非法、空数组）在定位 EDA 之前完成、零进程，可离线复现；真机端到端写入已在本机 lceda-pro 4.1.105 首验、4.1.140 复验达成（`path=source` 写后同源回读 `verified` + 二次 `--dry-run` 复核全 `SAME`）。加 `--dry-run` 则全程只读（对标选题 #9 的 Dry-Run 护栏）：仅回读每器件现值、标注 `CHANGE`/`SAME`/`MISS`，绝不落任何写操作，供改前确认影响面。
 ```bash
 cat > ops.json <<'JSON'
 [{"designator":"R1","prop":"Value","newValue":"10k"},
@@ -118,7 +118,9 @@ bash scripts/demo.sh 你的工程.eprj2  # 连着 EDA：在工程「副本」上
 ```
 脚本流程：`build` → `go test ./...` → `doctor` → `batch-modify --dry-run`（首跑即打开副本并读每器件现值） → `batch-modify`（实际写属性 + source 同源回读 verified） → 二次 `--dry-run`（应全 `SAME`，证明落盘） → `archive save` + `verify`（SHA-256） → `archive restore`（恢复到编辑器） → `snapshot`（读侧补充，best-effort）。
 
-纪律：全程只操作传入工程的**副本**（`mktemp` 临时目录），绝不改原件；脚本退出自动清理副本。演示用的 `ops` 位号（`R1`/`C1`）若目标工程不存在，`--dry-run` 会如实标 `MISS`（不造假），其余步骤照常。演示打开的会话如需回收：`lceda-pro.exe session abort --session <id>`。
+纪律：全程只操作传入工程的**副本**（`mktemp` 临时目录），绝不改原件；脚本退出自动清理副本。演示用的 `ops` 位号（`R1`/`C1`）若目标工程不存在，`--dry-run` 会如实标 `MISS`（不造假），其余步骤照常。编辑器**刚启动或刚升级**后首次 open 可能报 `BRIDGE_NOT_READY`（就绪窗口超时），脚本已内置一轮预热重试。演示打开的会话如需回收：`lceda-pro.exe session abort --session <id>`。
+
+要录参赛演示视频？分镜表、旁白要点、**异常处理必拍镜头**与发布简介模板见 [`docs/demo-storyboard.md`](docs/demo-storyboard.md)。
 
 ### CI
 push / PR 自动跑 **Linux + Windows** 双平台：`gofmt` / `go build` / `go vet` / `go test`（Linux 带 `-race`，两端带 `-cover`）。见顶部徽章与 `.github/workflows/ci.yml`。
