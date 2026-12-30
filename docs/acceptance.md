@@ -78,7 +78,7 @@ go test ./internal/snapshot -v
 **预期**：`t.TempDir` 造 `.eprj2` 源→`Save` 单文件归档（名 `原名_标签_时间戳.ext`）并回 SHA-256；`Verify` 重算比对通过、篡改后检出 false；`Restore` 经注入的假 Runner 断言 `open --path <ToSlash 绝对路径>` 恰好一次并回 sessionId。错扩展/目录/缺失/空参/nil 客户端均前置拦截零进程；标签含路径分隔符被净化不越界。
 **对应**：V14（快照归档 + 恢复代码 + CLI `archive` 命令面）。
 
-> 一键跑全部（含五包 133 用例）：`go test ./...`。
+> 一键跑全部（五包 136 顶层用例，含子测试 145 项）：`go test ./...`。
 
 ---
 

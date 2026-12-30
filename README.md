@@ -123,7 +123,7 @@ bash scripts/demo.sh 你的工程.eprj2  # 连着 EDA：在工程「副本」上
 要录参赛演示视频？分镜表、旁白要点、**异常处理必拍镜头**与发布简介模板见 [`docs/demo-storyboard.md`](docs/demo-storyboard.md)。
 
 ### CI
-push / PR 自动跑 **Linux + Windows** 双平台：`gofmt` / `go build` / `go vet` / `go test`（Linux 带 `-race`，两端带 `-cover`）。见顶部徽章与 `.github/workflows/ci.yml`。
+push / PR 自动跑 **Linux + Windows** 双平台：`gofmt` / `go build` / `go vet` / `go test`（Linux 带 `-race`，两端带 `-cover`）。见顶部徽章与 `.github/workflows/ci.yml`。本机曾出现 ubuntu 腿 `test` 失败（windows 腿绿）：`DistributionOf` 原用 `filepath.Base`，POSIX 不认反斜杠，会把 Windows 路径整串当成文件名。已改为显式扫 `/` 与 `\` 取主干并补回归用例，双腿实测 success。
 
 ## 能力清单（稳定 / 🔬实验性）
 - 稳定只读：`project.snapshot`、`sch.summarize`、`sch.netlist`、`bom.extract`、`project.path`、`doc`。

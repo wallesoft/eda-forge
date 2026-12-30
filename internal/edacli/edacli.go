@@ -176,7 +176,12 @@ func (c *Client) Ambiguous() bool { return len(c.installations) > 1 }
 
 // DistributionOf 按可执行文件名判发行版（省一次进程，不靠 --help）。
 func DistributionOf(exe string) string {
-	base := strings.ToLower(filepath.Base(exe))
+	// 同时识别 / 与 \：Linux 上 filepath.Base 不认反斜杠，会把整条 Windows 路径
+	// 当成文件名（曾致 ubuntu CI 腿红）。跨平台采集到的路径在此一律取到真主干。
+	if i := strings.LastIndexAny(exe, "/\\"); i >= 0 {
+		exe = exe[i+1:]
+	}
+	base := strings.ToLower(exe)
 	base = strings.TrimSuffix(base, ".exe")
 	switch {
 	case strings.HasPrefix(base, "lceda"):

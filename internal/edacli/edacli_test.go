@@ -60,6 +60,12 @@ func TestDistributionOf(t *testing.T) {
 		"/Applications/EasyEDA Pro.app/easyeda-pro": "easyeda-pro",
 		"LCEDA-PRO.EXE":  "lceda-pro",
 		"something-else": "something-else",
+		// Regression: the runner may be a Linux/macOS host while the collected
+		// path is a Windows one. filepath.Base() does not treat '\\' as a
+		// separator there, so DistributionOf must scan both separators itself.
+		`D:\soft\lceda-pro\lceda-pro.exe`:  "lceda-pro",
+		`C:\x\easyeda-pro\easyeda-pro.exe`: "easyeda-pro",
+		"/opt/lceda-pro/bin/LCEDA-PRO":     "lceda-pro",
 	}
 	for in, want := range cases {
 		if got := DistributionOf(in); got != want {
