@@ -58,7 +58,7 @@
 - `scripts/demo.sh` 加入首轮 **预热重试**：实测发现编辑器刚启动/刚升级后首次 open 会超出单次就绪窗口报 `BRIDGE_NOT_READY`，重试一次即通。
 - 新增 `docs/demo-storyboard.md` 录制分镜：逐镜画面/旁白/预期回显、异常处理必拍镜头（非法 JSON / 空 ops / 不存在位号标 MISS / 篡改快照 verify 不通过，均已实测退出码）、完成情况与限制口播稿、含话题标签的发布简介模板与发布前自检清单。
 - 对照赛事提交硬要求自查并修正文档失真：README 用例数 133 → **实测 136 顶层（含子测试 145）**；写侧「真机端到端见路线图任务 214」改为已达成；`docs/acceptance.md` §4 拆「≥3 测试案例（TC1–TC5）/ 安装步骤与预期结果 / 必带话题 / 演示视频」逐行据实标态，“实质接入”行 🔧 → ✅。
-- 修复跨平台 CI：ubuntu 腿 `test` 持续失败（windows 腿绿，Actions 页按矩阵整体显示 failed）。根因：`DistributionOf` 用 `filepath.Base` 取主干，POSIX 不把 `\` 当分隔符，遇 Windows 反斜杠路径整串返回。改为显式扫描 `/` 与 `\`、去 `.exe` 后再判发行牌，`TestDistributionOf` 补 3 条跨平台回归用例；本机用 POSIX 语义复现旧实现反证——旧代码在 Linux 上必然把整条 Windows 路径当作发行牌，`GOOS=linux`/`darwin` 交叉 `go build` + `go vet` 通过，推送后以 check-runs 核验双腿 success。
+- 修复跨平台 CI：ubuntu 腿 `test` 持续失败（windows 腿绿，Actions 页按矩阵整体显示 failed）。根因：`DistributionOf` 用 `filepath.Base` 取主干，POSIX 不把 `\` 当分隔符，遇 Windows 反斜杠路径整串返回。改为显式扫描 `/` 与 `\`、去 `.exe` 后再判发行牌，`TestDistributionOf` 补 3 条跨平台回归用例；本机用 POSIX 语义复现旧实现反证——旧代码在 Linux 上必然把整条 Windows 路径当作发行牌，`GOOS=linux`/`darwin` 交叉 `go build` + `go vet` 通过，推送后已以公开 check-runs 核验：commit `26bcb82` 下 `build-test (ubuntu-latest)` 与 `build-test (windows-latest)` 均 completed/success（此前 33 次 run 的 ubuntu 红转绿）。
 - 待办（人工）：演示录屏上传（简介需带 #嘉立创EDA AI生态热身赛）+ 赛事作品提交。
 
 ### Fixed
